@@ -139,4 +139,4 @@ and, where it leaves a choice open, the authors' reference implementation
 ## Authors
 
 N Ananth, Roshan Kalirajan, Samarth B N and Veena Gadad, RV College of Engineering,
-Bengaluru. See [`CITATION.cff`](CITATION.cff) to cite this work.
+Bengaluru. Accepted at CPEEE 2027 (17th International Conference on Power, Energy, and Electrical Engineering, Yokohama, 5-7 March 2027). See [`CITATION.cff`](CITATION.cff) to cite this work.

@@ -16,3 +16,19 @@ authors:
     affiliation: "RV College of Engineering, Bengaluru"
 repository-code: "https://github.com/bnsama29-cloud/ML-based-Digital-Twin-for-Predictive-maintenance-of-Offshore-Wind-Turbines"
 keywords: [wind turbine, SCADA, autoencoder, fault detection, CARE score, predictive maintenance]
+preferred-citation:
+  type: conference-paper
+  title: "A Leakage-Safe Autoencoder Framework for Early Fault Detection and Subsystem Attribution in Wind Turbines Using SCADA Data"
+  authors:
+    - family-names: N
+      given-names: Ananth
+    - family-names: Kalirajan
+      given-names: Roshan
+    - family-names: N
+      given-names: Samarth B
+    - family-names: Gadad
+      given-names: Veena
+  collection-title: "17th International Conference on Power, Energy, and Electrical Engineering (CPEEE 2027)"
+  location:
+    name: "Yokohama, Japan"
+  year: 2027

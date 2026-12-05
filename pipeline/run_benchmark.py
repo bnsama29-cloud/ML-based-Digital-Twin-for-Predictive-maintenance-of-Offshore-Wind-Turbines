@@ -354,7 +354,7 @@ def run_dataset(eid, farm, ev, feats, a):
         logs += [dict(event_id=eid, base=f"cae_s{seed}", epoch=e, train=t, val=v)
                  for e, t, v in log]
 
-    # CSITSS reviewer 5: sigmoid head on standardised inputs
+    # Ablation: sigmoid output head on standardised inputs
     sfn, log = L.train_autoencoder(X[prep.fit_idx], X[prep.val_idx], seed=0, epochs=a.epochs,
                                    output="sigmoid")
     bases["ae_sigmoid_s0"] = (sfn(X).mean(axis=1), prep)
