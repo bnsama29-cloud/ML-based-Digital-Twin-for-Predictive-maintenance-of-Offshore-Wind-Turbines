@@ -23,6 +23,11 @@ for _k, _v in {"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THR
                "TF_NUM_INTEROP_THREADS": "1", "CUDA_VISIBLE_DEVICES": "-1",
                "TF_CPP_MIN_LOG_LEVEL": "3"}.items():
     os.environ.setdefault(_k, _v)       # before tensorflow is imported, here and in the workers
+# The Kaggle image sets Keras / Python variables for its own Python; the separate Python 3.11
+# environment of this run must not inherit them (workers are spawned with this environment).
+os.environ["KERAS_BACKEND"] = "tensorflow"
+for _k in ("TF_USE_LEGACY_KERAS", "PYTHONPATH", "KERAS_HOME"):
+    os.environ.pop(_k, None)
 
 import argparse
 import json
@@ -84,6 +89,15 @@ def has_local_copy(data_dir: str) -> bool:
 
 
 def init_worker(data_dir, out):
+    """Never raises: a failing initializer would make the pool respawn workers forever (the run
+    hangs). The error is kept and every task of this worker reports it instead."""
+    try:
+        _init_worker(data_dir, out)
+    except Exception:
+        _S["init_error"] = traceback.format_exc()
+
+
+def _init_worker(data_dir, out):
     import logging
     import warnings
     warnings.filterwarnings("ignore")
@@ -157,6 +171,8 @@ def run_task(task):
             if not os.path.exists(part_path(_S["out"], farm, eid, c, r))]
     if not todo:
         return farm, eid, cfgs, 0, 0.0, None
+    if "init_error" in _S:
+        return farm, eid, cfgs, 0, 0.0, "worker setup failed:\n" + _S["init_error"]
     t0 = time.time()
     try:
         x_train, x_test, ids = load_event(farm, eid)
