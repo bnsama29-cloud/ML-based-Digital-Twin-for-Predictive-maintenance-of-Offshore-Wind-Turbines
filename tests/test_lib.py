@@ -686,3 +686,179 @@ def test_new_benchmark_modes_store_scores_thresholds_and_turbine(monkeypatch, mo
     if mode == "extra":                          # the injected fault crosses the threshold
         thr = meta["thresholds"]["mahal|raw"]
         assert (store["mahal|raw"][store["in_window"]] > thr).mean() > 0.9
+
+
+# ------------------------------------------------------------------ run J: the authors' detector
+
+def test_paper_earliness_weight_stays_flat_for_the_first_half():
+    w14, w12 = L.earliness_weights(101), L.earliness_weights(101, L.EARLINESS_FLAT_PAPER)
+    assert w14[40] < 1.0 and w12[40] == 1.0 and w12[49] == 1.0
+    assert w12[-1] == 0.0 and np.isclose(w12[75], 0.5)
+    pred = np.zeros(101, bool)
+    pred[30:60] = True
+    ones = np.ones(101, bool)
+    late = L.care_event(pred, ones, ones, "anomaly", flat=L.EARLINESS_FLAT_PAPER)["earliness"]
+    assert late > L.care_event(pred, ones, ones, "anomaly")["earliness"]
+
+
+def test_efd_tasks_train_own_settings_first_and_use_the_published_seeds():
+    import run_efd as J
+    tasks = J.make_tasks([("A", 1), ("C", 4)], 3)
+    assert [t[2] for t in tasks] == [("A",), ("C",), ("B", "C"), ("A", "B")]
+    pub = pd.read_csv(os.path.join(J.CONFIG_DIR, "published_runs.csv"))
+    assert len(pub) == 950
+    assert (pub.seed == [J.seed_for(e, r) for e, r in zip(pub.event_id, pub.run)]).all()
+
+
+def test_efd_farm_c_training_filter():
+    import run_efd as J
+    x = pd.DataFrame({"status_type_id": [0, 0, 0, 2], J.WIND_C: [8, 1, 8, 8.],
+                      J.POWER_C: [5, 5, 0, 5.]})
+    assert J.training_rows(x, "C").tolist() == [True, False, False, False]
+    assert J.training_rows(x, "A").tolist() == [True, True, True, False]
+
+
+def test_efd_deletes_only_files_it_downloaded(tmp_path, monkeypatch):
+    import run_efd as J
+    csv = tmp_path / "1.csv"
+    stub = type("C", (), {"load_event_dataset": lambda s, **k: ("train", "test")})()
+    monkeypatch.setattr(J.L, "farm_file", lambda *a: str(csv))
+    for downloads in (False, True):
+        csv.write_text("id;time_stamp;train_test;status_type_id\n5;2023-01-01;prediction;0\n"
+                       "1;2022-01-01;train;0\n")
+        out = tmp_path / str(downloads)
+        monkeypatch.setattr(J, "_S", dict(out=str(out), data_dir="x", c2c=stub,
+                                          downloads=downloads))
+        assert J.load_event("A", 1)[2]["id"].tolist() == [5]
+        assert csv.exists() is not downloads
+    assert J.has_local_copy(str(tmp_path))
+    (tmp_path / J.MARK).touch()
+    assert not J.has_local_copy(str(tmp_path))
+
+
+def _efd_events(good):
+    """good[(farm, cfg)] = share of the fault window that settings cfg flag on that farm."""
+    rows, eid = [], 0
+    for farm in "ABC":
+        for label in ("anomaly", "normal", "anomaly", "normal"):
+            for cfg in "ABC":
+                win = np.ones(400, bool)
+                pred = np.zeros(400, bool)
+                if label == "anomaly":
+                    pred[:int(400 * good[farm, cfg])] = True
+                rows.append(dict(event_id=eid, farm=farm, cfg=cfg, run=1, gamma=-1.0, steps=72,
+                                 **L.care_event(pred, win, win, label)))
+            eid += 1
+    return pd.DataFrame(rows)
+
+
+def test_efd_transfer_never_looks_at_the_held_out_farm():
+    import efd_tables as T
+    good = {(f, c): 0.3 for f in "ABC" for c in "ABC"}
+    good["A", "A"] = good["A", "B"] = 1.0          # B's settings look perfect on farm A ...
+    good["B", "C"] = good["C", "C"] = 0.5          # ... but C's are better on farms B and C
+    ev = _efd_events(good)
+    assert T.choose(ev, "A", "transfer")[0] == "C"
+    assert T.choose(ev, "A", "oracle")[0] in "AB"
+    assert T.choose(ev, "A", "own")[0] == "A"
+    t = T.protocol_table(ev).set_index(["protocol", "farm"])["care"]
+    assert t["transfer", "A"] < t["own", "A"] <= t["oracle", "A"]
+
+
+def test_efd_unfinished_settings_are_left_out():
+    import efd_tables as T
+    ev = _efd_events({(f, c): 0.5 for f in "ABC" for c in "ABC"})
+    cut = ev[~((ev.farm == "C") & (ev.cfg == "A") & (ev.event_id == ev.event_id.max()))]
+    assert set(T.protocol_table(ev).protocol) == {"own", "transfer", "transfer+", "oracle"}
+    assert set(T.protocol_table(cut).protocol) == {"own"}
+
+
+def test_result_tables_accept_the_timing_files_of_runs_h_and_k(tmp_path):
+    """Runs H and K store one combined fit + scoring time; the results step must not fail."""
+    import subprocess
+    sdir = tmp_path / "in" / "scores"
+    sdir.mkdir(parents=True)
+    rng = np.random.default_rng(0)
+    for i, (farm, label) in enumerate([("A", "anomaly"), ("A", "normal"), ("B", "anomaly"),
+                                       ("B", "normal")]):
+        store, thr = dict(ids=np.arange(300), eval_normal=np.ones(300, bool),
+                          in_window=np.ones(300, bool)), {}
+        for v in L.VARIANTS:
+            k = f"mahal|{v}"
+            store[k], store[k + "@cal"], thr[k] = rng.random(300), rng.random(200), 0.5
+        np.savez(sdir / f"{farm}_{i}.npz", **store)
+        import json
+        (sdir / f"{farm}_{i}.json").write_text(json.dumps(
+            dict(event_id=i, farm=farm, label=label, thresholds=thr)))
+    pd.DataFrame(dict(event_id=[0], farm=["A"], n_features=[5], detector=["mahalanobis"],
+                      fit_score_s=[1.5])).to_csv(tmp_path / "in" / "timing.csv", index=False)
+    script = os.path.join(os.path.dirname(L.__file__), "merge_results.py")
+    r = subprocess.run([sys.executable, script, "--inputs", str(tmp_path / "in"), "--out",
+                        str(tmp_path / "out")], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    assert pd.read_csv(tmp_path / "out" / "timing.csv")["fit_score_s"].iloc[0] == 1.5
+
+
+# ------------------------------------------------------- fusion and leave-one-turbine-out
+
+def _stored_scores(n=600):
+    """Four turbines, one fault and one normal dataset each; every detector sees the fault."""
+    rng, raw, eid = np.random.default_rng(0), [], 0
+    for farm, asset in (("A", 1), ("A", 2), ("B", 1), ("C", 1)):
+        for label in ("anomaly", "normal"):
+            data = dict(ids=np.arange(n), eval_normal=np.ones(n, bool),
+                        in_window=np.arange(n) >= 300)
+            thr = {}
+            for base, scale in (("ae_s0", 1), ("ae_s1", 1), ("pca", 50), ("lstm_s0", 1),
+                                ("lstm_s1", 1), ("mahal", 1e4)):
+                for v in L.VARIANTS:
+                    s, k = scale * rng.random(n), f"{base}|{v}"
+                    if label == "anomaly":
+                        s[300:] += scale
+                    data[k], data[k + "@cal"] = s, scale * rng.random(500)
+                    thr[k] = float(np.quantile(data[k + "@cal"], 0.99))
+            raw.append((dict(event_id=eid, farm=farm, asset=asset, label=label, thresholds=thr),
+                        data))
+            eid += 1
+    return raw
+
+
+def test_fusion_needs_every_part_and_gives_a_working_detector():
+    import offline_extra as O
+    raw = _stored_scores()
+    assert O.add_fusion(raw) == 8 * 3 * 2                   # datasets x variants x seeds
+    care, _ = O.tables(raw)
+    f = care[(care.method == "fused") & (care.tuning == "fixed")]
+    assert len(f) == 6 and (f.detected == 4).all() and (f.false_alarms == 0).all()
+    for _, d in raw:
+        for v in L.VARIANTS:
+            d.pop(f"mahal|{v}")
+    assert O.add_fusion(raw) == 0
+
+
+def test_leave_one_turbine_out_ignores_the_held_out_turbine():
+    import offline_extra as O
+    rows = []
+    for t in ("A-1", "A-2", "B-1"):
+        for q in (0.95, 0.99):
+            good = (q == 0.95) if t == "A-1" else (q == 0.99)
+            for label in ("anomaly", "normal"):
+                win = np.ones(300, bool)
+                pred = np.full(300, label == "anomaly" and good)
+                rows.append(dict(turbine=t, q=q, steps=72, **L.care_event(pred, win, win, label)))
+    sel = O.loto_select(pd.DataFrame(rows))
+    assert sel[sel.turbine == "A-1"].q.unique().tolist() == [0.99]      # its own best is 0.95
+
+
+def test_turbine_id_survives_the_merge_with_older_runs(tmp_path):
+    import json
+    import merge_results as M
+    base = dict(event_id=3, farm="A", label="normal")
+    arr = dict(ids=np.arange(5), eval_normal=np.ones(5, bool), in_window=np.ones(5, bool))
+    for run, meta in (("a", {}), ("h", {"asset": 21})):
+        d = tmp_path / run / "scores"
+        d.mkdir(parents=True)
+        (d / "A_3.json").write_text(json.dumps(dict(base, thresholds={f"{run}|raw": 1.0}, **meta)))
+        np.savez(d / "A_3.npz", **arr, **{f"{run}|raw": np.zeros(5)})
+    (meta, data), = M.load_raw([str(tmp_path / "a"), str(tmp_path / "h")])
+    assert meta["asset"] == 21 and set(meta["thresholds"]) == {"a|raw", "h|raw"}

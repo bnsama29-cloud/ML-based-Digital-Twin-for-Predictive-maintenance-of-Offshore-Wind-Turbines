@@ -46,6 +46,8 @@ def load_raw(inputs):
                 if not np.array_equal(d0[k], data[k]):
                     raise ValueError(f"rows of dataset {key} differ between input folders")
             m0["thresholds"].update(meta["thresholds"])
+            if "asset" in meta:            # only run H and later store the turbine id
+                m0["asset"] = meta["asset"]
             d0.update({k: v for k, v in data.items() if k not in d0})
     return [by[k] for k in sorted(by)]
 
@@ -265,7 +267,12 @@ PAIRS = [("ae|smooth", "ae|raw"), ("ae|cn", "ae|raw"), ("ae|cn_smooth", "ae|smoo
          ("ae_avg|smooth", "ae|smooth"),
          ("pca_avg|cn_smooth", "pca|cn_smooth"), ("pca_avg|raw", "pca|raw"),
          ("iforest_avg|cn_smooth", "iforest|cn_smooth"),
-         ("three_sigma_avg|cn_smooth", "three_sigma|cn_smooth")]
+         ("three_sigma_avg|cn_smooth", "three_sigma|cn_smooth"),
+         # runs H and K, merged with run A / run B
+         ("mahal|raw", "ae|raw"), ("mahal|smooth", "ae|smooth"), ("mahal|cn_smooth", "ae|cn_smooth"),
+         ("mahal|raw", "pca|raw"), ("mahal|smooth", "pca|smooth"),
+         ("transformer|raw", "ae|raw"), ("transformer|smooth", "ae|smooth"),
+         ("transformer|cn_smooth", "ae|cn_smooth"), ("transformer|raw", "lstm|raw")]
 
 
 ATTR_LABEL = {"nbm": "NBM", "thermal": "Thermal", "ae_temp": "AE (temperatures)",
@@ -343,7 +350,8 @@ def sigmoid_table(logs: pd.DataFrame) -> pd.DataFrame:
     if logs.empty:
         return logs
     best = logs.groupby(["event_id", "base"])["val"].min().unstack()
-    cols = [c for c in ("ae_s0", "ae_sigmoid_s0", "cae_s0", "lstm_s0") if c in best]
+    cols = [c for c in ("ae_s0", "ae_sigmoid_s0", "cae_s0", "lstm_s0",
+                        "transformer_s0") if c in best]
     if not cols:                       # e.g. run D, which has none of these heads
         return pd.DataFrame()
     return best[cols].describe().T.reset_index().rename(columns={"index": "base"})
@@ -451,7 +459,8 @@ def main():
     tim = [f for d in a.inputs for f in glob.glob(os.path.join(d, "timing.csv"))]
     if tim:
         t = pd.concat([pd.read_csv(f) for f in tim])
-        t = t.groupby(["farm", "detector"])[["fit_s", "score_s_per_1k"]].median().reset_index()
+        cols = [c for c in ("fit_s", "score_s_per_1k", "fit_score_s") if c in t]
+        t = t.groupby(["farm", "detector"])[cols].median().reset_index()
         t.to_csv(os.path.join(a.out, "timing.csv"), index=False)
         print("\n== median compute time per dataset ==\n" + t.round(3).to_string(index=False))
 

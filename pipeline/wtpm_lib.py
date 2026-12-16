@@ -27,6 +27,7 @@ FILTER_WIND = (5.0, 20.0)       # idle filter (idea from the CARE paper): wind i
 FILTER_POWER_FRAC = 0.02        # ... while power is below 2 % of the training 99th percentile
 BETA = 0.5                      # CARE score uses F_0.5
 EARLINESS_FLAT = 0.25           # earliness weight 1 for the first quarter of the window
+EARLINESS_FLAT_PAPER = 0.5      # the dataset paper itself: weight 1 for the first half
 
 # Operating-condition channels used by the condition-normalised score and the filter.
 OPERATING = {
@@ -482,20 +483,21 @@ def fbeta(tp: float, fp: float, fn: float, beta: float = BETA) -> float:
     return float((1 + b2) * tp / den) if den > 0 and tp > 0 else 0.0
 
 
-def earliness_weights(n: int) -> np.ndarray:
+def earliness_weights(n: int, flat: float = EARLINESS_FLAT) -> np.ndarray:
     if n == 1:
         return np.ones(1)
     pos = np.arange(n) / (n - 1)
-    return np.where(pos < EARLINESS_FLAT, 1.0, (1.0 - pos) / (1.0 - EARLINESS_FLAT))
+    return np.where(pos < flat, 1.0, (1.0 - pos) / (1.0 - flat))
 
 
 def care_event(pred: np.ndarray, normal: np.ndarray, in_window: np.ndarray, label: str,
-               steps: int | None = None) -> dict:
+               steps: int | None = None, flat: float = EARLINESS_FLAT) -> dict:
     """Score one dataset's prediction window with the CARE definitions (Gueck et al. 2024),
     following the reference implementation (EnergyFaultDetector) where the paper leaves it open:
     the criticality is counted up to the end of the event window, earliness weight is 1 for
     the first quarter of the window and falls linearly to 0, abnormal-status rows are left out
-    of coverage and accuracy."""
+    of coverage and accuracy. flat=EARLINESS_FLAT_PAPER gives the earliness of the dataset paper
+    (weight 1 for the first half), which its published 0.66 uses."""
     steps = ALARM_STEPS if steps is None else steps
     pred, normal, in_window = (np.asarray(a, bool) for a in (pred, normal, in_window))
     win = np.flatnonzero(in_window)
@@ -512,7 +514,7 @@ def care_event(pred: np.ndarray, normal: np.ndarray, in_window: np.ndarray, labe
                detected=bool(len(crit) and crit.max() >= steps),
                earliness=np.nan, lead_h=np.nan)
     if label == "anomaly" and len(win):
-        w = earliness_weights(len(win))
+        w = earliness_weights(len(win), flat)
         out["earliness"] = float((w * pred[win]).sum() / w.sum())
         first = np.flatnonzero(crit >= steps)
         out["lead_h"] = (stop - 1 - first[0]) / 6.0 if len(first) else np.nan

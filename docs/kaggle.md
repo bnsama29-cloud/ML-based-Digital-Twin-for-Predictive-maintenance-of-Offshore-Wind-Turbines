@@ -77,6 +77,65 @@ every dataset, so one run covers both.
 !python pipeline/run_all.py --detectors final --data-dir /tmp/care --out /tmp/results_g --zip /kaggle/working/results_v7.zip
 ```
 
+## Journal runs H, J and K
+One notebook with **one cell** per Kaggle account; the three can run at the same time.
+Settings → **Internet on**, then **Save Version → Save & Run All (Commit)**. The tests must
+report `74 passed`. Each run ends with two zips in the Output tab; both are needed, because the
+fusion and the leave-one-turbine-out tuning are computed afterwards from the `_scores` zip.
+
+| Run | What it answers | Accelerator | Output |
+|---|---|---|---|
+| H | Mahalanobis distance (the strongest baseline of Haneef et al. 2026); turbine ids | None (CPU) | `results_v8*.zip` |
+| J | The benchmark authors' detector with their own published settings and seeds, and with settings taken from the other farms only | None (CPU) | `results_v9*.zip` |
+| K | Transformer AE, 3 seeds, same windows as the LSTM AE | GPU T4 | `results_v10*.zip` |
+
+### Run H
+```python
+!pip -q install remotezip
+!rm -rf /tmp/repo && git clone -q --depth 1 https://github.com/bnsama29-cloud/ML-based-Digital-Twin-for-Predictive-maintenance-of-Offshore-Wind-Turbines.git /tmp/repo
+!cd /tmp/repo && python -m pytest -q tests
+!cd /tmp/repo && python pipeline/run_all.py --detectors extra --data-dir /tmp/care --out /tmp/results_h --zip /kaggle/working/results_v8.zip
+
+from IPython.display import FileLink, display
+for f in ("results_v8.zip", "results_v8_scores.zip"):
+    display(FileLink(f))
+```
+
+### Run J
+energy-fault-detector 0.8.1 does not support Python 3.13, so the run gets its own Python 3.11.
+```python
+!pip -q install remotezip
+!rm -rf /tmp/repo && git clone -q --depth 1 https://github.com/bnsama29-cloud/ML-based-Digital-Twin-for-Predictive-maintenance-of-Offshore-Wind-Turbines.git /tmp/repo
+!cd /tmp/repo && python -m pytest -q tests
+!pip -q install uv && uv venv -q --python 3.11 /tmp/efd && uv pip install -q --python /tmp/efd/bin/python energy-fault-detector==0.8.1 remotezip
+# quick check on four real datasets first; the long run starts only if it succeeds
+!cd /tmp/repo && /tmp/efd/bin/python pipeline/run_efd.py --runs 1 --events 10 21 7 44 --data-dir /tmp/care_test --out /tmp/test_j --zip /tmp/test_j.zip && grep -q 'failed steps: none' /tmp/test_j/RUN_INFO.txt && /tmp/efd/bin/python pipeline/run_efd.py --data-dir /tmp/care --out /tmp/results_j --zip /kaggle/working/results_v9.zip
+
+from IPython.display import FileLink, display
+for f in ("results_v9.zip", "results_v9_scores.zip"):
+    display(FileLink(f))
+```
+`tables/efd_reproduction.csv` compares runs 1-3 with the authors' published results of the same
+seeds; check it before using any other number of this run.
+
+### Run K
+```python
+!pip -q install remotezip
+!rm -rf /tmp/repo && git clone -q --depth 1 https://github.com/bnsama29-cloud/ML-based-Digital-Twin-for-Predictive-maintenance-of-Offshore-Wind-Turbines.git /tmp/repo
+!cd /tmp/repo && python -m pytest -q tests
+!cd /tmp/repo && python pipeline/run_all.py --detectors transformer --data-dir /tmp/care --out /tmp/results_k --zip /kaggle/working/results_v10.zip
+
+from IPython.display import FileLink, display
+for f in ("results_v10.zip", "results_v10_scores.zip"):
+    display(FileLink(f))
+```
+
+### Afterwards: fusion and leave-one-turbine-out tuning
+```bash
+python pipeline/offline_extra.py --inputs A/results_v3/benchmark B/results_v3_lstm/benchmark \
+    H/results_v8/benchmark K/results_v10/benchmark --out results/journal
+```
+
 ## Using an attached copy of the data instead of Zenodo
 If the data are attached as a Kaggle dataset (unzipped `CARE_To_Compare` folder), pass its folder
 as `--data-dir`, e.g. `--data-dir /kaggle/input`; files are found one or two levels down and are
@@ -95,7 +154,7 @@ for about 20 minutes, the dataset is skipped, and it is tried again at the end o
 %cd /tmp/repo
 !python -m pytest -q tests
 ```
-The tests must report `57 passed`.
+The tests must report `74 passed`.
 
 ## Cell 2: run
 Run A:

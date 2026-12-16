@@ -103,7 +103,11 @@ pipeline/          the validated pipeline
   make_figures.py    summary figures from the result tables
   arch_select.py     architecture choice: label-free, other farms, oracle ceiling (runs D, G)
   run_all.py         everything in one go, ends with a zip
-tests/             unit tests (57) for the library and the merge step
+  run_efd.py         the benchmark authors' detector with their published settings (run J)
+  efd_tables.py      result tables of run J: own-farm, transferred and oracle settings
+  efd_configs/       the authors' settings and published results (MIT, see LICENSE there)
+  offline_extra.py   score fusion and leave-one-turbine-out tuning on stored scores
+tests/             unit tests (74) for the library and the merge step
 results/           tables and case studies of the final run
 figures/           framework diagram, summary and case-study figures
 docs/kaggle.md     how to reproduce the full run on Kaggle
