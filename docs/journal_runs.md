@@ -1,4 +1,4 @@
-# Journal runs (tag `journal-v1`)
+# Journal runs (branch `journal-v1`)
 
 Every number in the journal version comes from these runs. They differ from the conference
 runs in one protocol change and add three analyses and one experiment.
@@ -23,7 +23,7 @@ runs in one protocol change and add three analyses and one experiment.
 Notebooks: [`notebooks/journal/`](../notebooks/journal). Each one: *File → Import Notebook*
 on Kaggle, attach the dataset **samarthium/care-to-compare**, Internet on, the accelerator in
 the table, then **Save Version → Save & Run All (Commit)**. The first cell checks the dataset,
-clones the `journal-v1` tag and runs the unit tests before anything long starts.
+clones the frozen `journal-v1` branch (do not push to it while runs are going) and runs the unit tests before anything long starts.
 
 | Account | GPU notebook | CPU notebook (same time) | Output to download |
 |---|---|---|---|
