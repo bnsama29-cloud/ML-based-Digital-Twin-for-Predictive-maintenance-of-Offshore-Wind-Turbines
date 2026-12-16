@@ -53,13 +53,15 @@ def main():
     ap.add_argument("--events", type=int, nargs="*", help="test on a few event ids only")
     ap.add_argument("--epochs", type=int, default=40)
     ap.add_argument("--detectors", choices=["main", "lstm", "polish", "arch", "thermal", "avg",
-                                            "final"],
+                                            "final", "extra", "transformer"],
                     default="main",
                     help="main = run A; lstm = run B (LSTM AE + timing, no case studies); "
                          "polish = run C (alarm rules, condition model, sensor faults); "
                          "arch = run D (per-farm architecture search); "
                          "thermal = run E (physics-structured thermal model); "
-                         "avg = run F (average values only); final = run G (D + F)")
+                         "avg = run F (average values only); final = run G (D + F); "
+                         "extra = run H (Mahalanobis + turbine ids); "
+                         "transformer = run K (Transformer AE)")
     a = ap.parse_args()
     here = os.path.dirname(os.path.abspath(__file__))
     bench = os.path.join(a.out, "benchmark")

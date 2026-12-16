@@ -592,3 +592,97 @@ def test_best_val_ignores_detectors_outside_the_search():
     bv = A.best_val(log)
     assert set(bv["config"]) == {"arch_s_hi", "arch_l_hi"}
     assert A.choose_by_val(bv, {1: "A"})[1] == {1: "arch_l_hi"}
+
+
+# ------------------------------------------------------------------ journal runs H-K
+
+def test_mahalanobis_flags_a_broken_correlation_that_per_channel_scores_miss():
+    rng = np.random.default_rng(0)
+    z = rng.normal(size=(5000, 1))
+    X_fit = np.hstack([z, z + 0.05 * rng.normal(size=(5000, 1))]).astype(np.float32)
+    healthy = np.array([[1.0, 1.0]], np.float32)
+    broken = np.array([[1.0, -1.0]], np.float32)       # each value normal, the pair is not
+    s = L.score_mahalanobis(X_fit, np.vstack([healthy, broken]))
+    assert s.shape == (2,) and np.isfinite(s).all()
+    assert s[1] > 50 * s[0]
+
+
+def test_cal_rank_is_the_calibration_cdf():
+    cal = np.array([1.0, 2.0, 3.0, 4.0])
+    assert L.cal_rank(np.array([0.5, 2.0, 2.5, 9.0]), cal).tolist() == [0.0, 0.5, 0.5, 1.0]
+    assert np.isnan(L.cal_rank(np.array([1.0]), np.array([]))).all()
+
+
+def test_fuse_scores_averages_ranks_and_ignores_scale():
+    rng = np.random.default_rng(1)
+    cal_a, cal_b = rng.normal(size=1000), 1000 * rng.normal(size=1000)
+    test_a, test_b = np.array([0.0, 5.0]), np.array([0.0, 5000.0])
+    fused, fused_cal = L.fuse_scores([(test_a, cal_a), (test_b, cal_b)])
+    assert fused_cal.shape == (1000,) and 0 <= fused_cal.min() and fused_cal.max() <= 1
+    assert abs(fused[0] - 0.5) < 0.05 and fused[1] == 1.0
+    assert fused[1] > np.quantile(fused_cal, 0.99)
+
+
+def test_adaptive_alarm_adds_gamma_to_the_expected_score():
+    score, expected = np.array([1.0, 1.25, 2.0]), np.array([1.0, 1.0, 1.0])
+    assert L.adaptive_alarm(score, expected, 0.2).tolist() == [False, True, True]
+    assert L.adaptive_alarm(score, expected, 1.5).tolist() == [False, False, False]
+
+
+def test_transformer_autoencoder_scores_every_row_causally_and_sees_a_shift():
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(1200, 6)).astype(np.float32)
+    X[1100:] += 4.0
+    score, log = L.train_transformer_autoencoder(X, np.arange(0, 800), np.arange(800, 1000),
+                                                 seed=0, epochs=3, batch=128)
+    assert score.shape == (1200,) and np.isfinite(score).all() and len(log) >= 1
+    assert np.median(score[1100:]) > 3 * np.median(score[:1000])
+    X2 = X.copy()
+    X2[1150:] += 10.0                           # changing later rows leaves earlier scores alone
+    s2, _ = L.train_transformer_autoencoder(X2, np.arange(0, 800), np.arange(800, 1000),
+                                            seed=0, epochs=3, batch=128)
+    assert np.allclose(score[:1150], s2[:1150], rtol=1e-4, atol=1e-6)
+
+
+def _synthetic_event(n=1600, fault_from=1450):
+    rng = np.random.default_rng(3)
+    wind = rng.uniform(3, 15, n)
+    df = pd.DataFrame({"time_stamp": pd.date_range("2023-01-01", periods=n, freq="10min"),
+                       "id": np.arange(n), "asset_id": 7,
+                       "train_test": np.where(np.arange(n) < 1300, "train", "prediction"),
+                       "status_type_id": 0})
+    op = L.OPERATING["C"]                       # the farm-C operating channels prepare() uses
+    df[op["wind"]] = wind
+    df[op["power"]] = np.clip(wind - 3, 0, None) ** 3
+    df[op["rotor"]] = 0.8 * wind + rng.normal(scale=0.1, size=n)
+    df[op["ambient"]] = 10 + rng.normal(size=n)
+    for i in range(6):
+        df[f"s{i}_avg"] = wind * (i + 1) + rng.normal(size=n)
+    df.loc[fault_from:, "s2_avg"] += 25.0
+    names = [f"s{i}" for i in range(6)] + [L.base_sensor(c) for c in op.values()]
+    feats = pd.DataFrame(dict(description=[f"sensor {k}" for k in names], is_angle=False,
+                              is_counter=False), index=names)
+    ev = pd.Series(dict(event_id=9, event_label="anomaly", event_start_id=fault_from,
+                        event_end_id=n - 1, asset=7))
+    return df, feats, ev
+
+
+@pytest.mark.parametrize("mode", ["extra", "transformer"])
+def test_new_benchmark_modes_store_scores_thresholds_and_turbine(monkeypatch, mode):
+    import types
+    import run_benchmark as RB
+    df, feats, ev = _synthetic_event()
+    monkeypatch.setattr(RB.L, "load_dataset", lambda e, d, f: df.copy())
+    a = types.SimpleNamespace(data_dir="unused", epochs=2)
+    fn = RB.run_dataset_extra if mode == "extra" else RB.run_dataset_transformer
+    (store, meta), logs, timing = fn(9, "C", ev, feats, a)
+    base = "mahal" if mode == "extra" else "transformer_s0"
+    assert meta["asset"] == 7 and meta["label"] == "anomaly"
+    for var in L.VARIANTS:
+        key = f"{base}|{var}"
+        assert key in meta["thresholds"] and len(store[key]) == len(store["ids"])
+        assert len(store[key + "@cal"]) > 0
+    assert len(timing) == (1 if mode == "extra" else 3)
+    if mode == "extra":                          # the injected fault crosses the threshold
+        thr = meta["thresholds"]["mahal|raw"]
+        assert (store["mahal|raw"][store["in_window"]] > thr).mean() > 0.9

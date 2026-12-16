@@ -18,6 +18,10 @@ Run E (--detectors thermal): physics-structured thermal model of component tempe
 the AE (seed 0), with attribution over the same temperature channels.
 Run F (--detectors avg): AE, IF (3 seeds each), PCA and 3-sigma on average values only.
 Run G (--detectors final): run D and run F together on every dataset.
+Run H (--detectors extra): Mahalanobis distance (Ledoit-Wolf covariance) on the same rows as
+run A, so it can be fused with the run A / run B scores; also stores each dataset's turbine id
+for leave-one-turbine-out tuning.
+Run K (--detectors transformer): Transformer sequence AE (3 seeds), same windows as the LSTM AE.
 
 Normally called by run_all.py. Resumable: datasets with an existing scores file are skipped.
 """
@@ -98,7 +102,39 @@ def store_scores(df, prep, ev, eid, farm, bases):
     meta = dict(event_id=int(eid), farm=farm, label=ev["event_label"],
                 n_features=len(prep.columns), n_fit=int(len(prep.fit_idx)),
                 n_filtered=int(prep.n_filtered), thresholds=thresholds)
+    if "asset" in ev.index and pd.notna(ev["asset"]):
+        meta["asset"] = int(ev["asset"])
     return store, meta
+
+
+def run_dataset_extra(eid, farm, ev, feats, a):
+    """Run H: Mahalanobis distance on the run A preprocessing (same rows), plus turbine id."""
+    df = L.load_dataset(eid, a.data_dir, farm)
+    prep = L.prepare(df, feats, farm=farm, train_filter=True)
+    X = prep.X
+    t0 = time.perf_counter()
+    score = L.score_mahalanobis(X[prep.fit_idx], X)
+    timing = [dict(event_id=eid, farm=farm, n_features=X.shape[1], detector="mahalanobis",
+                   fit_score_s=time.perf_counter() - t0)]
+    return store_scores(df, prep, ev, eid, farm, {"mahal": (score, prep)}), [], timing
+
+
+def run_dataset_transformer(eid, farm, ev, feats, a):
+    """Run K: Transformer sequence AE (3 seeds), same preprocessing, windows and storage as
+    the LSTM AE of run B."""
+    df = L.load_dataset(eid, a.data_dir, farm)
+    prep = L.prepare(df, feats, farm=farm, train_filter=True)
+    bases, logs, timing = {}, [], []
+    for seed in AE_SEEDS:
+        t0 = time.perf_counter()
+        score, log = L.train_transformer_autoencoder(prep.X, prep.fit_idx, prep.val_idx,
+                                                     seed=seed, epochs=a.epochs)
+        timing.append(dict(event_id=eid, farm=farm, n_features=prep.X.shape[1],
+                           detector=f"transformer_s{seed}", fit_score_s=time.perf_counter() - t0))
+        bases[f"transformer_s{seed}"] = (score, prep)
+        logs += [dict(event_id=eid, base=f"transformer_s{seed}", epoch=e, train=t, val=v)
+                 for e, t, v in log]
+    return store_scores(df, prep, ev, eid, farm, bases), logs, timing
 
 
 def run_dataset_final(eid, farm, ev, feats, a):
@@ -410,7 +446,7 @@ def main():
     ap.add_argument("--epochs", type=int, default=40)
     ap.add_argument("--keep-files", action="store_true", help="do not delete downloaded csv")
     ap.add_argument("--detectors", choices=["main", "lstm", "polish", "arch", "thermal", "avg",
-                                            "final"],
+                                            "final", "extra", "transformer"],
                     default="main",
                     help="main = run A (all v3 detectors); lstm = run B (LSTM autoencoder only); "
                          "polish = run C (AE, NBM, IF, PCA, 3-sigma with EWMA/CUSUM rules and "
@@ -462,6 +498,10 @@ def run_one(farm, events, feats, eid, a, sdir, t_start):
     if a.detectors == "lstm":
         (store, meta), logs, chans = run_dataset_lstm(eid, farm, ev, feats, a)
         sides = [(os.path.join(a.out, "timing.csv"), pd.DataFrame(chans))]
+    elif a.detectors in ("extra", "transformer"):
+        fn = run_dataset_extra if a.detectors == "extra" else run_dataset_transformer
+        (store, meta), logs, timing = fn(eid, farm, ev, feats, a)
+        sides = [(os.path.join(a.out, "timing.csv"), pd.DataFrame(timing))]
     elif a.detectors == "final":
         store, meta, logs, chans = run_dataset_final(eid, farm, ev, feats, a)
         sides = [(os.path.join(a.out, "channels_avg.csv"),
@@ -498,7 +538,8 @@ def run_one(farm, events, feats, eid, a, sdir, t_start):
         json.dump(meta, f)
     np.savez_compressed(npz, **store)        # written last: marks the dataset done
     k0 = {"lstm": "lstm_s0|cn_smooth", "arch": f"{L.ARCH_REFERENCE}_s0|cn_smooth",
-          "avg": "ae_avg_s0|cn_smooth", "final": "ae_avg_s0|cn_smooth"}.get(
+          "avg": "ae_avg_s0|cn_smooth", "final": "ae_avg_s0|cn_smooth",
+          "extra": "mahal|cn_smooth", "transformer": "transformer_s0|cn_smooth"}.get(
         a.detectors, "ae_s0|cn_smooth")
     crit = L.criticality(store[k0] > meta["thresholds"][k0], store["eval_normal"]).max()
     print(f"farm {farm} event {eid} ({meta['label']}): {meta['n_features']} features, "

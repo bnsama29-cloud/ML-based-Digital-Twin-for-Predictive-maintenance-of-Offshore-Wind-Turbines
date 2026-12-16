@@ -1003,3 +1003,123 @@ def train_lstm_autoencoder(X, fit_idx, val_idx, seed=0, window=LSTM_WINDOW, hidd
                 break
     model.load_state_dict(best_state)
     return mse_of(torch.arange(n, device=device)), log
+
+
+# ------------------------------------------- journal runs H-K: new detectors and combinations
+
+def score_mahalanobis(X_fit: np.ndarray, X: np.ndarray) -> np.ndarray:
+    """Squared Mahalanobis distance to the fit rows, divided by the number of channels.
+
+    The covariance is the Ledoit-Wolf shrinkage estimate, so it stays invertible when channels
+    are many and strongly correlated (farm C has more than 900). Haneef et al. (2026) report
+    plain Mahalanobis monitoring as the strongest leakage-safe baseline on CARE-to-Compare."""
+    from sklearn.covariance import LedoitWolf
+    lw = LedoitWolf().fit(X_fit)
+    return (lw.mahalanobis(X) / X.shape[1]).astype(np.float64)
+
+
+TRANSFORMER_WINDOW = LSTM_WINDOW    # same 1 h causal window as the LSTM AE
+
+
+def train_transformer_autoencoder(X, fit_idx, val_idx, seed=0, window=TRANSFORMER_WINDOW,
+                                  d_model=64, heads=4, layers=2, epochs=40, batch=256, lr=1e-3,
+                                  patience=5, device=None):
+    """Transformer sequence AE: each row of the last `window` rows is projected to d_model,
+    given a learned position embedding and passed through a Transformer encoder; a linear head
+    reconstructs the window. Row t is scored by the mean squared error of the window that ends
+    at t (rows before the start repeat the first row), so the score never looks ahead. Same
+    training protocol as the LSTM AE (fit windows, early stopping on validation windows).
+    Returns (score over all rows, training log)."""
+    import torch
+    from torch import nn
+    torch.manual_seed(seed)
+    np.random.seed(seed)
+    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    n, d = X.shape
+
+    class TfAE(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.inp = nn.Linear(d, d_model)
+            self.pos = nn.Parameter(torch.zeros(1, window, d_model))
+            layer = nn.TransformerEncoderLayer(d_model, heads, dim_feedforward=2 * d_model,
+                                               dropout=0.0, batch_first=True)
+            self.enc = nn.TransformerEncoder(layer, layers)
+            self.out = nn.Linear(d_model, d)
+
+        def forward(self, x):
+            return self.out(self.enc(self.inp(x) + self.pos[:, :x.shape[1]]))
+
+    model = TfAE().to(device)
+    opt = torch.optim.Adam(model.parameters(), lr=lr)
+    xt = torch.from_numpy(np.ascontiguousarray(X, dtype=np.float32)).to(device)
+    offs = torch.arange(-window + 1, 1, device=device)
+
+    def windows(ends):
+        return xt[(ends.unsqueeze(1) + offs).clamp(min=0)]
+
+    fit_e = torch.from_numpy(np.asarray(fit_idx)).to(device)
+    val_e = torch.from_numpy(np.asarray(val_idx)).to(device)
+    gen = torch.Generator(device="cpu").manual_seed(seed)
+
+    def mse_of(ends):
+        out = []
+        model.eval()
+        with torch.no_grad():
+            for i in range(0, len(ends), 4096):
+                w = windows(ends[i:i + 4096])
+                out.append(((model(w) - w) ** 2).mean(dim=(1, 2)).cpu().numpy())
+        return np.concatenate(out) if out else np.array([])
+
+    best, best_state, wait, log = math.inf, None, 0, []
+    for ep in range(epochs):
+        model.train()
+        perm = fit_e[torch.randperm(len(fit_e), generator=gen).to(device)]
+        tot = 0.0
+        for i in range(0, len(perm), batch):
+            w = windows(perm[i:i + batch])
+            loss = ((model(w) - w) ** 2).mean()
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            tot += loss.item() * len(w)
+        vl = float(mse_of(val_e).mean())
+        log.append((ep, tot / len(fit_e), vl))
+        if vl < best - 1e-6:
+            best, wait = vl, 0
+            best_state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+        else:
+            wait += 1
+            if wait >= patience:
+                break
+    model.load_state_dict(best_state)
+    return mse_of(torch.arange(n, device=device)), log
+
+
+def cal_rank(score: np.ndarray, cal: np.ndarray) -> np.ndarray:
+    """Share of calibration scores at or below each score (an empirical CDF fitted on the
+    calibration slice C_b only), so scores of different detectors share one 0-1 scale."""
+    c = np.sort(np.asarray(cal, dtype=np.float64))
+    if len(c) == 0:
+        return np.full(len(score), np.nan)
+    return np.searchsorted(c, np.asarray(score, dtype=np.float64), side="right") / len(c)
+
+
+def fuse_scores(parts: list[tuple[np.ndarray, np.ndarray]]) -> tuple[np.ndarray, np.ndarray]:
+    """Score-level fusion of several detectors: each (test, cal) pair is mapped through its own
+    calibration CDF and the ranks are averaged. Returns (fused test score, fused cal score);
+    the fused threshold is then a quantile of the fused cal score, as for any single detector.
+    Uses no labels and no test rows."""
+    test = np.mean([cal_rank(t, c) for t, c in parts], axis=0)
+    cal = np.mean([cal_rank(c, c) for _, c in parts], axis=0)
+    return test, cal
+
+
+ADAPTIVE_GAMMAS = (0.0, 0.05, 0.1, 0.2, 0.3, 0.5, 0.75, 1.0, 1.5, 2.0)
+
+
+def adaptive_alarm(score: np.ndarray, expected: np.ndarray, gamma: float) -> np.ndarray:
+    """Adaptive threshold of the benchmark authors (EnergyFaultDetector): a row is anomalous
+    when its score exceeds the expected score of a healthy turbine at that operating point
+    plus gamma."""
+    return np.asarray(score) > np.asarray(expected) + gamma

@@ -18,7 +18,8 @@ BASE_LABEL = {"ae": "Autoencoder", "ae_nofilter": "AE, no training filter",
               "iforest": "Isolation Forest", "pca": "PCA", "three_sigma": "3-sigma fraction",
               "nbm": "Condition model (NBM)", "nsa": "Negative selection",
               "thermal": "Thermal model", "ae_temp": "AE (temperatures)",
-              "ae_hist25": "AE, latest 25 % of history", "ae_hist50": "AE, latest 50 % of history"}
+              "ae_hist25": "AE, latest 25 % of history", "ae_hist50": "AE, latest 50 % of history",
+              "mahal": "Mahalanobis (Ledoit-Wolf)", "transformer": "Transformer AE"}
 VAR_LABEL = {"raw": "raw", "smooth": "+ smoothing", "cn": "+ condition norm.",
              "cn_smooth": "+ cond. norm. + smoothing", "raw_ewma": "+ EWMA",
              "raw_cusum": "+ CUSUM", "cn_ewma": "+ cond. norm. + EWMA",
@@ -157,7 +158,7 @@ def keys_of(raw, method, var):
 
 
 MAIN_CONFIGS = [(m, v) for m in ("ae", "cae", "lstm", "pca", "iforest", "nbm", "ae_avg", "pca_avg",
-                                  "iforest_avg")
+                                  "iforest_avg", "mahal", "transformer")
                 for v in (*L.VARIANTS, *L.RULE_VARIANTS)]
 
 
