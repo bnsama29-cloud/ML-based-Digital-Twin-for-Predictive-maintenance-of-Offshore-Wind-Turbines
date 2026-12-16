@@ -585,6 +585,16 @@ def test_farm_file_finds_an_attached_copy_without_downloading(tmp_path, monkeypa
     assert L.farm_file("datasets/0.csv", str(tmp_path), "A") == str(flat / "0.csv")
 
 
+def test_farm_file_finds_a_deeply_nested_kaggle_copy(tmp_path, monkeypatch):
+    farm = tmp_path / "datasets" / "owner" / "care" / "CARE_To_Compare" / "CARE_To_Compare" / "Wind Farm C"
+    (farm / "datasets").mkdir(parents=True)
+    (farm / "event_info.csv").write_text("x")
+    (farm / "datasets" / "3.csv").write_text("x")
+    monkeypatch.setattr(L, "fetch_member", lambda *a, **k: pytest.fail("must not download"))
+    assert L.farm_file("datasets/3.csv", str(tmp_path), "C") == str(farm / "datasets" / "3.csv")
+    assert L.farm_file("event_info.csv", str(tmp_path), "C") == str(farm / "event_info.csv")
+
+
 def test_best_val_ignores_detectors_outside_the_search():
     import arch_select as A
     log = pd.DataFrame(dict(event_id=[1, 1, 1], base=["arch_s_hi_s0", "arch_l_hi_s0", "ae_avg_s0"],

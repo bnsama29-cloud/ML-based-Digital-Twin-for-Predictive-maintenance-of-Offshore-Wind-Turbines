@@ -99,7 +99,33 @@ def farm_file(name: str, data_dir: str, farm: str = "C") -> str:
         p = os.path.join(root, name)
         if os.path.exists(p):
             return p
+    # deeper layouts (e.g. /kaggle/input/datasets/<owner>/<name>/CARE_To_Compare/...)
+    deep = _find_farm_dir(data_dir, farm)
+    if deep and os.path.exists(os.path.join(deep, name)):
+        return os.path.join(deep, name)
     return fetch_member(farm_prefix(farm) + name, data_dir)
+
+
+_FARM_DIRS: dict = {}
+
+
+def _find_farm_dir(data_dir: str, farm: str, max_depth: int = 6):
+    """First 'Wind Farm <farm>' folder holding event_info.csv, up to max_depth levels down."""
+    key = (os.path.abspath(data_dir), farm)
+    if key not in _FARM_DIRS:
+        found = None
+        base = key[0].rstrip(os.sep).count(os.sep)
+        for root, dirs, files in os.walk(key[0]):
+            if os.path.basename(root) == f"Wind Farm {farm}" and "event_info.csv" in files:
+                found = root
+                break
+            if root.count(os.sep) - base >= max_depth:
+                dirs[:] = []
+            dirs.sort()
+        if found is None:
+            return None              # not cached: a download may still create it
+        _FARM_DIRS[key] = found
+    return _FARM_DIRS[key]
 
 
 def dataset_path(event_id: int, data_dir: str, farm: str = "C") -> str:

@@ -94,7 +94,7 @@ fusion and the leave-one-turbine-out tuning are computed afterwards from the `_s
 !pip -q install remotezip
 !rm -rf /tmp/repo && git clone -q --depth 1 https://github.com/bnsama29-cloud/ML-based-Digital-Twin-for-Predictive-maintenance-of-Offshore-Wind-Turbines.git /tmp/repo
 !cd /tmp/repo && python -m pytest -q tests
-!cd /tmp/repo && python pipeline/run_all.py --detectors extra --data-dir /tmp/care --out /tmp/results_h --zip /kaggle/working/results_v8.zip
+!cd /tmp/repo && python pipeline/run_all.py --detectors extra --data-dir /kaggle/input --out /tmp/results_h --zip /kaggle/working/results_v8.zip
 
 from IPython.display import FileLink, display
 for f in ("results_v8.zip", "results_v8_scores.zip"):
@@ -109,7 +109,7 @@ energy-fault-detector 0.8.1 does not support Python 3.13, so the run gets its ow
 !cd /tmp/repo && python -m pytest -q tests
 !pip -q install uv && uv venv -q --python 3.11 /tmp/efd && uv pip install -q --python /tmp/efd/bin/python energy-fault-detector==0.8.1 remotezip
 # quick check on four real datasets first; the long run starts only if it succeeds
-!cd /tmp/repo && /tmp/efd/bin/python pipeline/run_efd.py --runs 1 --events 10 21 7 44 --data-dir /tmp/care_test --out /tmp/test_j --zip /tmp/test_j.zip && grep -q 'failed steps: none' /tmp/test_j/RUN_INFO.txt && /tmp/efd/bin/python pipeline/run_efd.py --data-dir /tmp/care --out /tmp/results_j --zip /kaggle/working/results_v9.zip
+!cd /tmp/repo && /tmp/efd/bin/python pipeline/run_efd.py --runs 1 --events 10 21 7 44 --data-dir /kaggle/input --out /tmp/test_j --zip /tmp/test_j.zip && grep -q 'failed steps: none' /tmp/test_j/RUN_INFO.txt && /tmp/efd/bin/python pipeline/run_efd.py --data-dir /kaggle/input --out /tmp/results_j --zip /kaggle/working/results_v9.zip
 
 from IPython.display import FileLink, display
 for f in ("results_v9.zip", "results_v9_scores.zip"):
@@ -123,7 +123,7 @@ seeds; check it before using any other number of this run.
 !pip -q install remotezip
 !rm -rf /tmp/repo && git clone -q --depth 1 https://github.com/bnsama29-cloud/ML-based-Digital-Twin-for-Predictive-maintenance-of-Offshore-Wind-Turbines.git /tmp/repo
 !cd /tmp/repo && python -m pytest -q tests
-!cd /tmp/repo && python pipeline/run_all.py --detectors transformer --data-dir /tmp/care --out /tmp/results_k --zip /kaggle/working/results_v10.zip
+!cd /tmp/repo && python pipeline/run_all.py --detectors transformer --data-dir /kaggle/input --out /tmp/results_k --zip /kaggle/working/results_v10.zip
 
 from IPython.display import FileLink, display
 for f in ("results_v10.zip", "results_v10_scores.zip"):
@@ -137,9 +137,10 @@ python pipeline/offline_extra.py --inputs A/results_v3/benchmark B/results_v3_ls
 ```
 
 ## Using an attached copy of the data instead of Zenodo
-If the data are attached as a Kaggle dataset (unzipped `CARE_To_Compare` folder), pass its folder
-as `--data-dir`, e.g. `--data-dir /kaggle/input`; files are found one or two levels down and are
-never deleted. Without a local copy, files are fetched from Zenodo; a failed download is retried
+Since December 2026 Zenodo answers Kaggle's partial downloads with 403 Forbidden, so runs H, J and K
+read an attached copy: make one private Kaggle dataset from `CARE_To_Compare.zip`, share it with the
+other accounts, attach it (Add Input) and pass `--data-dir /kaggle/input`. Files are found at any
+depth up to six folders down and are never deleted. Without a local copy, files are fetched from Zenodo; a failed download is retried
 for about 20 minutes, the dataset is skipped, and it is tried again at the end of the run.
 
 ## Notebook settings
