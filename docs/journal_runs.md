@@ -65,6 +65,17 @@ the end of the fault window, in full-load hours, reported as potential exposure 
 
 ## Smoke test without the real data
 
+Run J's quick check under the variables a Kaggle notebook passes to its subprocesses:
+```bash
+uv venv --python 3.11 /tmp/efd && uv pip install --python /tmp/efd/bin/python energy-fault-detector==0.8.1 remotezip
+python tests/fake_care.py /tmp/fake/data
+MPLBACKEND=module://matplotlib_inline.backend_inline PYTHONPATH=/kaggle/lib \
+  /tmp/efd/bin/python pipeline/run_efd.py --runs 1 --events 0 --data-dir /tmp/fake/data \
+  --out /tmp/fake/j --zip /tmp/fake/j.zip && grep 'failed steps' /tmp/fake/j/RUN_INFO.txt
+```
+
+Other runs:
+
 ```bash
 python tests/fake_care.py /tmp/fake/data          # three tiny synthetic farms
 python pipeline/run_all.py --data-dir /tmp/fake/data --out /tmp/fake/j1 --zip /tmp/fake/j1.zip \

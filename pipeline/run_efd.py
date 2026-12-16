@@ -27,6 +27,9 @@ for _k, _v in {"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THR
 # Python 3.11 environment of this run must not see them. PYTHONPATH is read at interpreter start
 # and spawned workers inherit the parent's sys.path, so restart once with a clean environment.
 os.environ["KERAS_BACKEND"] = "tensorflow"
+# Jupyter sets MPLBACKEND=module://matplotlib_inline.backend_inline; this environment has no
+# matplotlib_inline, and Keras imports matplotlib while TensorFlow loads, so every worker failed.
+os.environ["MPLBACKEND"] = "Agg"
 os.environ.pop("TF_USE_LEGACY_KERAS", None)
 if __name__ == "__main__" and (os.environ.get("PYTHONPATH") or os.environ.get("PYTHONHOME")):
     import sys as _sys

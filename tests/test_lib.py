@@ -984,3 +984,11 @@ def test_efd_worker_setup_error_is_reported_not_raised():
     farm, eid, cfgs, n, secs, err = E.run_task(("A", 0, ("A",), (1,)))
     assert n == 0 and "worker setup failed" in err and "boom" in err
     E._S.clear()
+
+
+def test_efd_clears_the_notebook_matplotlib_backend(monkeypatch):
+    import importlib
+    monkeypatch.setenv("MPLBACKEND", "module://matplotlib_inline.backend_inline")
+    import run_efd
+    importlib.reload(run_efd)
+    assert os.environ["MPLBACKEND"] == "Agg" and os.environ["KERAS_BACKEND"] == "tensorflow"
