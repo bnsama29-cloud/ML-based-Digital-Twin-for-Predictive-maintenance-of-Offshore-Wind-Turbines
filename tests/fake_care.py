@@ -56,7 +56,8 @@ def make(root: str, seed: int = 0) -> str:
                 descs.append(f"{desc} {j + 1}")
                 area_cols.setdefault(area, []).append(f"sensor_{k}")
                 k += 1
-        pd.DataFrame(dict(sensor_name=names, description=descs, is_angle=False,
+        pd.DataFrame(dict(sensor_name=names, statistics_type="average,std_dev",
+                          description=descs, unit="", is_angle=False,
                           is_counter=False)).to_csv(os.path.join(d, "feature_description.csv"),
                                                     sep=";", index=False)
         n_tr, n_pr = TRAIN_DAYS * 144, PRED_DAYS * 144

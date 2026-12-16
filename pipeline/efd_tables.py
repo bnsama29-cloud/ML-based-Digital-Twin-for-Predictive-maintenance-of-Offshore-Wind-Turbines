@@ -144,6 +144,9 @@ def main():
     t = pd.concat(tabs, ignore_index=True)
     t.to_csv(os.path.join(a.out, "efd_care.csv"), index=False)
     rep.to_csv(os.path.join(a.out, "efd_reproduction.csv"), index=False)
+    if t.empty:          # e.g. a quick check on one dataset: no fault + normal pair to score
+        print("no CARE table yet: the input holds no fault and normal datasets of one farm")
+        return
     print(t[t.farm == "all"][["normal_status", "earliness_weight", "protocol", "care", "care_sd",
                               "coverage", "accuracy", "reliability", "earliness", "detected",
                               "false_alarms", "settings"]].round(3).to_string(index=False))

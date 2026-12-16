@@ -975,3 +975,12 @@ def test_transfer_run_end_to_end_on_synthetic_farms(tmp_path):
                 .combine(cross["target"], lambda s, t: t in s)).any()
     att = pd.read_csv(tmp_path / "t" / "tables" / "transfer_attribution.csv")
     assert len(att) and att["top3"].between(0, 1).all()
+
+
+def test_efd_worker_setup_error_is_reported_not_raised():
+    import run_efd as E
+    E._S.clear()
+    E._S["init_error"] = "Traceback ... ImportError: boom"
+    farm, eid, cfgs, n, secs, err = E.run_task(("A", 0, ("A",), (1,)))
+    assert n == 0 and "worker setup failed" in err and "boom" in err
+    E._S.clear()

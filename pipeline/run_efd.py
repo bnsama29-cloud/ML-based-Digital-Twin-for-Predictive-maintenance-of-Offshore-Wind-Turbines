@@ -23,11 +23,15 @@ for _k, _v in {"OMP_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1", "MKL_NUM_THR
                "TF_NUM_INTEROP_THREADS": "1", "CUDA_VISIBLE_DEVICES": "-1",
                "TF_CPP_MIN_LOG_LEVEL": "3"}.items():
     os.environ.setdefault(_k, _v)       # before tensorflow is imported, here and in the workers
-# The Kaggle image sets Keras / Python variables for its own Python; the separate Python 3.11
-# environment of this run must not inherit them (workers are spawned with this environment).
+# The Kaggle image sets Keras / Python variables for its own Python (3.13); the separate
+# Python 3.11 environment of this run must not see them. PYTHONPATH is read at interpreter start
+# and spawned workers inherit the parent's sys.path, so restart once with a clean environment.
 os.environ["KERAS_BACKEND"] = "tensorflow"
-for _k in ("TF_USE_LEGACY_KERAS", "PYTHONPATH", "KERAS_HOME"):
-    os.environ.pop(_k, None)
+os.environ.pop("TF_USE_LEGACY_KERAS", None)
+if __name__ == "__main__" and (os.environ.get("PYTHONPATH") or os.environ.get("PYTHONHOME")):
+    import sys as _sys
+    _env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME")}
+    os.execve(_sys.executable, [_sys.executable, *_sys.argv], _env)
 
 import argparse
 import json
@@ -167,12 +171,12 @@ def part_path(out, farm, eid, cfg, run):
 
 def run_task(task):
     farm, eid, cfgs, runs = task
+    if "init_error" in _S:
+        return farm, eid, cfgs, 0, 0.0, "worker setup failed:\n" + _S["init_error"]
     todo = [(c, r) for c in cfgs for r in runs
             if not os.path.exists(part_path(_S["out"], farm, eid, c, r))]
     if not todo:
         return farm, eid, cfgs, 0, 0.0, None
-    if "init_error" in _S:
-        return farm, eid, cfgs, 0, 0.0, "worker setup failed:\n" + _S["init_error"]
     t0 = time.time()
     try:
         x_train, x_test, ids = load_event(farm, eid)
