@@ -90,7 +90,7 @@ def time_detectors(X, prep, epochs):
 def store_scores(df, prep, ev, eid, farm, bases):
     pm = prep.pred_mask
     ids = df["id"].to_numpy()
-    store = dict(ids=ids[pm], eval_normal=prep.eval_normal[pm],
+    store = dict(ids=ids[pm], eval_normal=prep.eval_normal[pm], **L.row_context(prep),
                  in_window=(ids[pm] >= ev["event_start_id"]) & (ids[pm] <= ev["event_end_id"]))
     thresholds = {}
     for base, (score, p) in bases.items():
@@ -99,7 +99,7 @@ def store_scores(df, prep, ev, eid, farm, bases):
             store[key] = s[pm].astype(np.float32)
             store[key + "@cal"] = s[p.cal_b].astype(np.float32)
             thresholds[key] = float(np.quantile(s[p.cal_b], L.THRESHOLD_Q))
-    meta = dict(event_id=int(eid), farm=farm, label=ev["event_label"],
+    meta = dict(event_id=int(eid), farm=farm, label=ev["event_label"], **L.context_meta(prep),
                 n_features=len(prep.columns), n_fit=int(len(prep.fit_idx)),
                 n_filtered=int(prep.n_filtered), thresholds=thresholds)
     if "asset" in ev.index and pd.notna(ev["asset"]):
@@ -311,7 +311,7 @@ def run_dataset_polish(eid, farm, ev, feats, a):
 
     pm = prep.pred_mask
     ids = df["id"].to_numpy()
-    store = dict(ids=ids[pm], eval_normal=prep.eval_normal[pm],
+    store = dict(ids=ids[pm], eval_normal=prep.eval_normal[pm], **L.row_context(prep),
                  in_window=(ids[pm] >= ev["event_start_id"]) & (ids[pm] <= ev["event_end_id"]))
     thresholds = {}
     for base, (score, p) in bases.items():
@@ -347,7 +347,7 @@ def run_dataset_polish(eid, farm, ev, feats, a):
                                    channel_rank=int(np.flatnonzero(order == ch_i)[0]) + 1,
                                    area_rank=(ranked.index(area) + 1) if area in ranked else np.nan,
                                    n_channels=len(prep.columns)))
-    meta = dict(event_id=int(eid), farm=farm, label=ev["event_label"],
+    meta = dict(event_id=int(eid), farm=farm, label=ev["event_label"], **L.context_meta(prep),
                 n_features=len(prep.columns), n_fit=int(len(prep.fit_idx)),
                 n_filtered=int(prep.n_filtered), thresholds=thresholds)
     return store, meta, logs, (chans, nbm_chans, faults)
@@ -400,6 +400,13 @@ def run_dataset(eid, farm, ev, feats, a):
         bases[f"iforest_s{seed}"] = (L.score_isolation_forest(X[prep.fit_idx], X, seed=seed), prep)
     pca_fn = lambda Z: L.score_pca(X[prep.fit_idx], Z)  # noqa: E731
     bases["pca"] = (pca_fn(X), prep)
+    pca_chans = []
+    if ev["event_label"] == "anomaly":           # journal: PCA attribution as a baseline
+        r = L.channel_ratios(L.pca_channel_errors(X[prep.fit_idx], X), prep, ev)
+        if r is not None:
+            pca_chans.append(pd.DataFrame(dict(event_id=eid, farm=farm, seed=0,
+                                               column=prep.columns, ratio=r,
+                                               subsystem=[col_sub[c] for c in prep.columns])))
     bases["three_sigma"] = (L.score_three_sigma(X), prep)
 
     if ev["event_label"] == "anomaly":
@@ -410,7 +417,7 @@ def run_dataset(eid, farm, ev, feats, a):
 
     pm = prep.pred_mask
     ids = df["id"].to_numpy()
-    store = dict(ids=ids[pm], eval_normal=prep.eval_normal[pm],
+    store = dict(ids=ids[pm], eval_normal=prep.eval_normal[pm], **L.row_context(prep),
                  in_window=(ids[pm] >= ev["event_start_id"]) & (ids[pm] <= ev["event_end_id"]))
     thresholds = {}
     for base, (score, p) in bases.items():
@@ -431,10 +438,12 @@ def run_dataset(eid, farm, ev, feats, a):
             vs = L.variants(rob[base], prep)
             for var in ROBUST_VARIANTS:
                 store[f"rob:{kind}{level}:{base}|{var}"] = vs[var][pm].astype(np.float32)
-    meta = dict(event_id=int(eid), farm=farm, label=ev["event_label"],
+    meta = dict(event_id=int(eid), farm=farm, label=ev["event_label"], **L.context_meta(prep),
                 n_features=len(prep.columns), n_fit=int(len(prep.fit_idx)),
                 n_filtered=int(prep.n_filtered), thresholds=thresholds)
-    return store, meta, logs, chans
+    if "asset" in ev.index and pd.notna(ev["asset"]):
+        meta["asset"] = int(ev["asset"])
+    return store, meta, logs, (chans, pca_chans)
 
 
 def main():
@@ -528,9 +537,11 @@ def run_one(farm, events, feats, eid, a, sdir, t_start):
                   pd.concat(nbm_chans) if nbm_chans else pd.DataFrame()),
                  (os.path.join(a.out, "sensorfault.csv"), pd.DataFrame(faults))]
     else:
-        store, meta, logs, chans = run_dataset(eid, farm, ev, feats, a)
+        store, meta, logs, (chans, pca_chans) = run_dataset(eid, farm, ev, feats, a)
         sides = [(os.path.join(a.out, "channels.csv"),
-                  pd.concat(chans) if chans else pd.DataFrame())]
+                  pd.concat(chans) if chans else pd.DataFrame()),
+                 (os.path.join(a.out, "channels_pca.csv"),
+                  pd.concat(pca_chans) if pca_chans else pd.DataFrame())]
     for path, rows in ((os.path.join(a.out, "trainlog.csv"), pd.DataFrame(logs)), *sides):
         if len(rows):
             rows.to_csv(path, mode="a", header=not os.path.exists(path), index=False)

@@ -20,7 +20,13 @@ FARMS = ("A", "B", "C")
 META_COLS = ["time_stamp", "asset_id", "id", "train_test", "status_type_id"]
 NORMAL_STATUS = (0, 2)          # CARE README: 0 = normal operation, 2 = idling
 ALARM_STEPS = 72                # 72 x 10 min = 12 h, CARE / EnergyFaultDetector convention
-VAL_FRACTION = 0.15             # last 15 % of normal training rows -> validation
+VAL_FRACTION = 0.15             # last 15 % of normal training rows -> calibration C_a + C_b
+ES_FRACTION = 0.10              # journal protocol: the 10 % before them -> V (early stopping)
+# Split protocol. "journal" (default from the journal runs on): F | V | C_a | C_b in time order,
+# V alone selects the detector checkpoint, C_a fits the condition model, C_b sets the threshold.
+# "conference": the protocol of the conference paper, where early stopping used C_a + C_b.
+SPLIT = os.environ.get("WTPM_SPLIT", "journal")
+SPLITS = ("journal", "conference")
 THRESHOLD_Q = 0.99              # fixed before looking at any test result
 SMOOTH_ROWS = 36                # causal rolling median, 6 h
 FILTER_WIND = (5.0, 20.0)       # idle filter (idea from the CARE paper): wind in operating range ...
@@ -229,7 +235,7 @@ class Prepared:
     X: np.ndarray            # standardised features, all rows, float32
     columns: list[str]
     fit_idx: np.ndarray      # rows used to fit models
-    val_idx: np.ndarray      # rows used only for early stopping / calibration / thresholds
+    val_idx: np.ndarray      # V: early stopping only (journal); = C_a + C_b (conference)
     pred_mask: np.ndarray    # prediction-window rows
     normal_mask: np.ndarray  # status 0 or 2 (used to choose training rows)
     df: pd.DataFrame         # raw frame (unscaled), same row order
@@ -238,6 +244,7 @@ class Prepared:
     n_filtered: int = 0
     cal_a: np.ndarray = field(default_factory=lambda: np.array([], int))
     cal_b: np.ndarray = field(default_factory=lambda: np.array([], int))
+    split: str = "journal"
 
 
 def operating_matrix(df: pd.DataFrame, farm: str, rows: np.ndarray) -> np.ndarray:
@@ -254,7 +261,8 @@ STAT_SUFFIX = re.compile(r"_(min|max|std)$")
 
 
 def prepare(df: pd.DataFrame, features: pd.DataFrame, max_missing: float = 0.30,
-            farm: str = "C", train_filter: bool = False, avg_only: bool = False) -> Prepared:
+            farm: str = "C", train_filter: bool = False, avg_only: bool = False,
+            split: str | None = None) -> Prepared:
     """Leakage rules: every statistic is fitted on normal-status TRAINING rows only.
 
     Dropped: metadata columns (id, asset_id, status_type_id ...), angle sensors (wrap at 360),
@@ -279,9 +287,8 @@ def prepare(df: pd.DataFrame, features: pd.DataFrame, max_missing: float = 0.30,
         n_filtered = int((candidate & idle).sum())
         candidate &= ~idle
     tr_idx = np.flatnonzero(candidate)
-    n_val = int(len(tr_idx) * VAL_FRACTION)
-    fit_idx, val_idx = tr_idx[:-n_val], tr_idx[-n_val:]
-    half = len(val_idx) // 2
+    fit_idx, val_idx, cal_idx = split_training_rows(tr_idx, split)
+    half = len(cal_idx) // 2
 
     cols = [c for c in df.columns if c not in META_COLS]
     if avg_only:
@@ -302,7 +309,48 @@ def prepare(df: pd.DataFrame, features: pd.DataFrame, max_missing: float = 0.30,
     eval_normal = np.ones(len(df), bool) if farm == "A" else normal
     op = operating_matrix(df, farm, fit_idx) if farm in OPERATING else None
     return Prepared(X, cols, fit_idx, val_idx, ~train, normal, df, eval_normal, op,
-                    n_filtered, val_idx[:half], val_idx[half:])
+                    n_filtered, cal_idx[:half], cal_idx[half:], split or SPLIT)
+
+
+def split_training_rows(tr_idx: np.ndarray, split: str | None = None):
+    """Chronological split of the eligible training rows into (fit F, early-stopping V,
+    calibration C_a + C_b). Journal protocol: F | V | C_a | C_b, so the rows that set the
+    condition model and the threshold never influenced the detector's checkpoint.
+    Conference protocol: F | C_a | C_b with V = C_a + C_b (the published conference runs)."""
+    split = split or SPLIT
+    if split not in SPLITS:
+        raise ValueError(f"unknown split protocol {split!r}; use one of {SPLITS}")
+    n_cal = int(len(tr_idx) * VAL_FRACTION)
+    cal_idx = tr_idx[len(tr_idx) - n_cal:]
+    if split == "conference":
+        return tr_idx[:len(tr_idx) - n_cal], cal_idx, cal_idx
+    n_es = int(len(tr_idx) * ES_FRACTION)
+    rest = tr_idx[:len(tr_idx) - n_cal]
+    return rest[:len(rest) - n_es], rest[len(rest) - n_es:], cal_idx
+
+
+def row_context(prep: "Prepared") -> dict:
+    """Row-level context stored next to the scores (journal runs), so operating-regime,
+    lead-time and energy analyses run afterwards without the raw data: raw operating
+    conditions (wind, power, rotor speed, ambient) of the prediction window and of C_b,
+    and the prediction-window time stamps (seconds since 1970)."""
+    pm = prep.pred_mask
+    out = dict(time_s=(prep.df["time_stamp"].to_numpy()[pm].astype("datetime64[s]")
+                       .astype(np.int64)))
+    if prep.op is not None:
+        out["op"] = prep.op[pm].astype(np.float32)
+        out["op@cal"] = prep.op[prep.cal_b].astype(np.float32)
+    return out
+
+
+def context_meta(prep: "Prepared") -> dict:
+    """Split sizes and the turbine's own rated-power proxy (99th percentile of active power on
+    the fit rows), used to define operating regimes per turbine rather than by fixed cut-offs."""
+    out = dict(split=prep.split, n_val=int(len(prep.val_idx)), n_cal_a=int(len(prep.cal_a)),
+               n_cal_b=int(len(prep.cal_b)))
+    if prep.op is not None:
+        out["p_rated"] = float(np.nanpercentile(prep.op[prep.fit_idx, 1], 99))
+    return out
 
 # ------------------------------------------------------------------ models
 
@@ -403,6 +451,14 @@ def score_pca(X_fit, X, var=0.95):
     return ((m.inverse_transform(m.transform(X)) - X) ** 2).mean(axis=1)
 
 
+def pca_channel_errors(X_fit, X, var=0.95):
+    """Per-channel squared PCA reconstruction error (rows x channels): the PCA counterpart of
+    the AE channel errors, used for the attribution comparison of the journal runs."""
+    from sklearn.decomposition import PCA
+    m = PCA(n_components=var, svd_solver="full").fit(X_fit)
+    return (m.inverse_transform(m.transform(X)) - X) ** 2
+
+
 def score_three_sigma(X):
     """Fraction of channels beyond 3 sd of the training distribution (X is already z-scored)."""
     return (np.abs(X) > 3).mean(axis=1)
@@ -418,7 +474,7 @@ def condition_normalise(score: np.ndarray, prep: Prepared, seed: int = 0) -> np.
     """Remove the part of the score that operating conditions explain.
 
     A gradient-boosting model learns log(score) from wind speed, power, rotor speed and
-    ambient temperature on the first half of the validation rows (rows the detector never
+    ambient temperature on calibration slice C_a (rows the detector never
     trained on). The normalised score is log(score) minus that expectation.
     """
     from sklearn.ensemble import HistGradientBoostingRegressor
@@ -484,13 +540,15 @@ def cusum(s: np.ndarray, med: float, sd: float, k: float = CUSUM_K) -> np.ndarra
 def criticality(anomaly: np.ndarray, normal: np.ndarray) -> np.ndarray:
     """CARE/EnergyFaultDetector counter: +1 on anomalous normal-status rows, -1 (floored at 0)
     on clean normal-status rows, unchanged on abnormal-status rows."""
-    c = np.zeros(len(anomaly), dtype=np.int32)
-    v = 0
-    for i, (a, n) in enumerate(zip(anomaly, normal)):
-        if n:
-            v = v + 1 if a else max(v - 1, 0)
-        c[i] = v
-    return c
+    # Vectorised Lindley recursion c(t) = max(c(t-1) + x(t), 0) with x = +1 / -1 / 0:
+    # c(t) = S(t) - min(0, min_{s<=t} S(s)), where S is the running sum of x.
+    a = np.asarray(anomaly, bool)
+    n = np.asarray(normal, bool)
+    x = np.where(n, np.where(a, 1, -1), 0).astype(np.int64)
+    if len(x) == 0:
+        return np.zeros(0, dtype=np.int32)
+    S = np.cumsum(x)
+    return (S - np.minimum(np.minimum.accumulate(S), 0)).astype(np.int32)
 
 
 def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:

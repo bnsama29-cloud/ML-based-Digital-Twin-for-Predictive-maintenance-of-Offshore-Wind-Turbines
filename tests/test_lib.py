@@ -204,7 +204,23 @@ def test_prepare_drops_counters_and_filters_idle_rows():
     p = L.prepare(df, feats, farm="C", train_filter=True)
     assert "sensor_0_avg" not in p.columns
     assert p.n_filtered == 20 and not set(range(10, 30)) & set(p.fit_idx)
-    assert len(p.cal_a) + len(p.cal_b) == len(p.val_idx)
+    # journal protocol: F | V | C_a | C_b, disjoint and in time order
+    parts = [p.fit_idx, p.val_idx, p.cal_a, p.cal_b]
+    assert all(len(x) for x in parts)
+    assert all(a.max() < b.min() for a, b in zip(parts, parts[1:]))
+    pc = L.prepare(df, feats, farm="C", train_filter=True, split="conference")
+    assert len(pc.cal_a) + len(pc.cal_b) == len(pc.val_idx)
+
+
+def test_split_protocols_sizes_and_disjointness():
+    tr = np.arange(10, 1010)
+    f, v, c = L.split_training_rows(tr, "journal")
+    assert (len(f), len(v), len(c)) == (750, 100, 150)
+    assert np.array_equal(np.concatenate([f, v, c]), tr)
+    f2, v2, c2 = L.split_training_rows(tr, "conference")
+    assert len(f2) == 850 and np.array_equal(v2, c2) and np.array_equal(c2, c)
+    with pytest.raises(ValueError):
+        L.split_training_rows(tr, "random")
 
 
 # ----------------------------------------------------------------- v3 additions
@@ -872,3 +888,90 @@ def test_turbine_id_survives_the_merge_with_older_runs(tmp_path):
         np.savez(d / "A_3.npz", **arr, **{f"{run}|raw": np.zeros(5)})
     (meta, data), = M.load_raw([str(tmp_path / "a"), str(tmp_path / "h")])
     assert meta["asset"] == 21 and set(meta["thresholds"]) == {"a|raw", "h|raw"}
+
+
+# ------------------------------------------------------------------ journal analyses
+
+def test_criticality_vectorised_matches_the_loop():
+    def loop(anomaly, normal):
+        c, v = np.zeros(len(anomaly), np.int32), 0
+        for i, (a, n) in enumerate(zip(anomaly, normal)):
+            if n:
+                v = v + 1 if a else max(v - 1, 0)
+            c[i] = v
+        return c
+    rng = np.random.default_rng(5)
+    for _ in range(100):
+        m = int(rng.integers(0, 300))
+        a, n = rng.random(m) < rng.random(), rng.random(m) < 0.9
+        assert np.array_equal(loop(a, n), L.criticality(a, n))
+
+
+def test_regimes_follow_each_turbines_own_rated_power():
+    import journal_analysis as J
+    assert list(J.regime_of(np.array([0, 50, 100, 899, 900, 2000]), 1000)) == [0, 0, 1, 1, 2, 2]
+    assert list(J.regime_of(np.array([0.05, 0.5, 0.95]), 1.0)) == [0, 1, 2]
+
+
+def _journal_scores(n=900):
+    rng, raw = np.random.default_rng(2), []
+    for eid, (farm, label) in enumerate((("A", "anomaly"), ("A", "normal"),
+                                         ("B", "anomaly"), ("B", "normal"))):
+        power = np.r_[np.full(n // 3, 50.0), np.full(n // 3, 500.0), np.full(n - 2 * (n // 3), 990.0)]
+        data = dict(ids=np.arange(n), eval_normal=np.ones(n, bool),
+                    in_window=np.arange(n) >= 600, op=np.c_[np.zeros(n), power, np.zeros((n, 2))],
+                    time_s=np.arange(n) * 600)
+        thr = {}
+        for v in L.VARIANTS:
+            s = rng.random(n)
+            if label == "anomaly":
+                s[600:] += 2.0
+            data[f"ae_s0|{v}"], data[f"ae_s0|{v}@cal"] = s, rng.random(500)
+            thr[f"ae_s0|{v}"] = float(np.quantile(data[f"ae_s0|{v}@cal"], 0.99))
+        raw.append((dict(event_id=[0, 1, 53, 3][eid], farm=farm, label=label, p_rated=1000.0,
+                         thresholds=thr), data))
+    return raw
+
+
+def test_journal_lead_time_energy_and_regimes():
+    import journal_analysis as J
+    raw = _journal_scores()
+    keys = J.score_keys(raw)
+    ev = J.event_rows(raw, keys)
+    f = ev[(ev.label == "anomaly") & (ev.variant == "raw")]
+    assert f["detected"].all()
+    # alarm after 72 flagged rows from row 600: lead = (899 - 671) / 6 h, all at 99 % load
+    assert np.allclose(f["lead_h"], (899 - 671) / 6)
+    assert np.allclose(f["energy_at_risk_flh"], 0.99 * (899 - 671 + 1) / 6)
+    lt = J.leadtime_table(ev)
+    row = lt[(lt.variant == "raw") & (lt.farm == "all") & (lt.lead_requirement_h == 24)].iloc[0]
+    assert row["faults_meeting"] == 2 and row["false_alarms"] == 0
+    rows, pooled = J.regime_rows(raw, keys)
+    reg, dist = J.regime_table(rows, pooled)
+    r = reg[(reg.variant == "raw") & (reg.farm == "all")].set_index("regime")
+    assert r.loc[J.REGIMES[2], "fault_flag_rate"] == 1.0 and r.loc[J.REGIMES[2], "auc"] > 0.99
+    assert r.loc[J.REGIMES[2], "fault_alarm_onsets"] == 2
+    assert np.isnan(r.loc[J.REGIMES[0], "auc"])          # no fault rows at low load here
+    wo = J.workorder_table(J.workorder_rows(raw, keys))
+    assert set(wo["gate_h"]) == set(J.GATES)
+    cat = J.category_table(ev, {})
+    assert set(cat["category"]) == {"GENERATOR", "ROTOR_DRIVETRAIN"}
+
+
+def test_transfer_run_end_to_end_on_synthetic_farms(tmp_path):
+    import subprocess
+    sys.path.insert(0, os.path.dirname(__file__))
+    import fake_care
+    data = fake_care.make(str(tmp_path / "data"))
+    script = os.path.join(os.path.dirname(L.__file__), "run_transfer.py")
+    r = subprocess.run([sys.executable, script, "--data-dir", data, "--out", str(tmp_path / "t"),
+                        "--epochs", "1", "--seeds", "1"], capture_output=True, text=True,
+                       timeout=600)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    care = pd.read_csv(tmp_path / "t" / "tables" / "transfer_care.csv")
+    assert set(care["setting"]) == {"own", "fleet_same", "transfer_cal", "transfer_cold"}
+    cross = care[care.setting.str.startswith("transfer")]
+    assert not (cross["source"].str.split("+").apply(set)
+                .combine(cross["target"], lambda s, t: t in s)).any()
+    att = pd.read_csv(tmp_path / "t" / "tables" / "transfer_attribution.csv")
+    assert len(att) and att["top3"].between(0, 1).all()

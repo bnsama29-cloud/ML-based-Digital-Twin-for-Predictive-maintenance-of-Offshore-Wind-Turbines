@@ -107,12 +107,25 @@ pipeline/          the validated pipeline
   efd_tables.py      result tables of run J: own-farm, transferred and oracle settings
   efd_configs/       the authors' settings and published results (MIT, see LICENSE there)
   offline_extra.py   score fusion and leave-one-turbine-out tuning on stored scores
-tests/             unit tests (74) for the library and the merge step
+  journal_analysis.py operating regimes, lead time / energy at risk, work orders, fault
+                     categories and attribution stability, from stored scores
+  run_transfer.py    fleet models and onshore-to-offshore transfer (journal run J6)
+tests/             unit tests (80) for the library, the merge step and the journal analyses;
+                   fake_care.py builds a tiny synthetic copy of the data for smoke tests
+notebooks/journal/ Kaggle notebooks of the journal runs (see docs/journal_runs.md)
 results/           tables and case studies of the final run
 figures/           framework diagram, summary and case-study figures
 docs/kaggle.md     how to reproduce the full run on Kaggle
 prototype/         first semester prototype (kept for history; not used for results)
 ```
+
+## Journal version (in progress)
+
+The journal runs use a stricter split (separate early-stopping slice V, so the threshold slice
+never influences the detector's checkpoint) and add operating-regime, lead-time / energy-at-risk,
+fault-category and onshore-to-offshore transfer analyses. How to run them on four Kaggle
+accounts: [`docs/journal_runs.md`](docs/journal_runs.md). The numbers above are from the
+conference protocol (`WTPM_SPLIT=conference`).
 
 ## Reproduce
 

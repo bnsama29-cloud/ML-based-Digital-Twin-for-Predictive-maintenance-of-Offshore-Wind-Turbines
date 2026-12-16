@@ -216,6 +216,8 @@ def main():
     ap.add_argument("--budget-h", type=float, default=10.0,
                     help="stop starting new work after this many hours (Kaggle stops at 12)")
     ap.add_argument("--events", type=int, nargs="*", help="test on a few event ids only")
+    ap.add_argument("--farms", nargs="+", default=list(L.FARMS),
+                    help="target farms to train (split the run over two Kaggle accounts)")
     a = ap.parse_args()
     import run_all
     t0, failures = time.time(), []
@@ -227,7 +229,7 @@ def main():
     for farm in L.FARMS:
         events_by_farm[farm] = L.load_event_info(a.data_dir, farm).set_index("event_id")
         L.load_features(a.data_dir, farm)          # fetched once, before the workers start
-    events = [(f, int(e)) for f in L.FARMS for e in events_by_farm[f].index
+    events = [(f, int(e)) for f in L.FARMS if f in a.farms for e in events_by_farm[f].index
               if not a.events or e in a.events]
     tasks = make_tasks(events, a.runs)
     try:

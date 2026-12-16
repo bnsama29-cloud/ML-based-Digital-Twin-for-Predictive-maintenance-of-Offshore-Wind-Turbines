@@ -276,7 +276,7 @@ PAIRS = [("ae|smooth", "ae|raw"), ("ae|cn", "ae|raw"), ("ae|cn_smooth", "ae|smoo
 
 
 ATTR_LABEL = {"nbm": "NBM", "thermal": "Thermal", "ae_temp": "AE (temperatures)",
-              "avg": "AE (averages only)"}
+              "avg": "AE (averages only)", "pca": "PCA"}
 
 
 def complement_table(raw, a_key="ae_s0", b_key="thermal", variant="cn_smooth") -> pd.DataFrame:

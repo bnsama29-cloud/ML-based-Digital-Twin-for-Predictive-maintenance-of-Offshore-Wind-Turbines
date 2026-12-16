@@ -1,3 +1,6 @@
+> **Journal runs:** see [`journal_runs.md`](journal_runs.md) and `notebooks/journal/`. This page
+> documents the conference runs A-K.
+
 # Running the full experiment on Kaggle
 
 The main study is two notebook runs: **run A** (all detectors, case studies, result tables)
@@ -80,7 +83,7 @@ every dataset, so one run covers both.
 ## Journal runs H, J and K
 One notebook with **one cell** per Kaggle account; the three can run at the same time.
 Settings → **Internet on**, then **Save Version → Save & Run All (Commit)**. The tests must
-report `74 passed`. Each run ends with two zips in the Output tab; both are needed, because the
+report all passed (80 tests since the journal version). Each run ends with two zips in the Output tab; both are needed, because the
 fusion and the leave-one-turbine-out tuning are computed afterwards from the `_scores` zip.
 
 | Run | What it answers | Accelerator | Output |
@@ -155,7 +158,7 @@ for about 20 minutes, the dataset is skipped, and it is tried again at the end o
 %cd /tmp/repo
 !python -m pytest -q tests
 ```
-The tests must report `74 passed`.
+The tests must report all passed (80 tests since the journal version).
 
 ## Cell 2: run
 Run A:
