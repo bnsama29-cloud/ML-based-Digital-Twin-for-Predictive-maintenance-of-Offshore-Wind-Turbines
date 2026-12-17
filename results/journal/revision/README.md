@@ -14,7 +14,8 @@ Made by `pipeline/revision_offline.py` from the per-row score zips of runs J1-J4
 | tradeoff.csv | detected / false alarms / alarm episodes per turbine-year over q (EFD: own threshold x 0.7-2.0) |
 | delay_events.csv, delay_summary.csv, delay_by_category.csv | lead time, faults still ahead after 0/6/24/48/168 h, production exposed (full-load hours) |
 | baselines.csv | EWMA, CUSUM, median + 3 MAD on the same scores; thermal regression NBM |
-| cluster_bootstrap.csv | turbine-cluster bootstrap (5000). PROVISIONAL: farm A turbine ids only; B/C resampled by dataset until J8 (turbine_map.csv) is run |
+| cluster_bootstrap.csv | turbine-cluster bootstrap (5000 draws), final: full turbine ids from J8 (turbine_map.csv; A 5, B 9, C 22 turbines) |
+| turbine_map.csv | dataset to turbine (asset_id) map for all 95 datasets, from Kaggle run J8_turbine_map |
 
 Headlines: LOFO held-out CARE AE 0.616, Mahalanobis 0.609, PCA 0.603 (no post-processing 0.585-0.587; EFD own-farm 0.618).
 Per-regime thresholds help at fixed q = 0.99 (+0.010 to +0.022, all 12 boundary pairs) but not beyond a LOFO-chosen
