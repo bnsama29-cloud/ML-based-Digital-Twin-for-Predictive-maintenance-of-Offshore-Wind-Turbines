@@ -1,0 +1,342 @@
+%% Manuscript for Renewable Energy (Elsevier), elsarticle class.
+%% Build: pdflatex manuscript; bibtex manuscript; pdflatex manuscript; pdflatex manuscript
+\documentclass[preprint,12pt]{elsarticle}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{siunitx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,calc}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\usepackage{lineno}
+\linenumbers
+
+\sisetup{detect-all}
+\newcommand{\Prated}{P_{\mathrm{rated}}}
+
+\journal{Renewable Energy}
+
+\begin{document}
+
+\begin{frontmatter}
+
+\title{Label-free early fault detection for wind turbines from SCADA data: a leakage-safe, regime-aware evaluation on all 95 CARE-to-Compare datasets}
+
+%% Author order, affiliations and the corresponding author are to be confirmed by the authors.
+\author[rvce]{N. Ananth\corref{cor1}}
+\ead{nananth.ci25@rvce.edu.in}
+\author[rvce]{Roshan Kalirajan}
+\author[rvce]{Samarth B. N.}
+\author[rvce]{Veena Gadad}
+\cortext[cor1]{Corresponding author.}
+\affiliation[rvce]{organization={RV College of Engineering},
+            city={Bengaluru},
+            country={India}}
+
+\begin{abstract}
+Normal-behaviour models flag wind turbine faults in SCADA data, but published results are hard to compare: many use random splits that leak fault data into training, few cover more than one farm, and alarm thresholds are often tuned on the test labels. We evaluate seven label-free detectors on all 95 datasets of the public CARE-to-Compare benchmark (three farms, 45 faults, 50 normal periods) under a protocol fixed in advance: time-ordered splits, separate slices for early stopping, condition modelling and threshold setting, three seeds and paired bootstrap tests. We also rerun the benchmark authors' detector under the same scoring. Scoring each turbine's anomaly score against operating-condition expectations and setting one threshold per operating regime lifts every detector; principal component analysis reaches a CARE score of 0.614 and an autoencoder 0.604 (random: 0.5). This matches the authors' detector tuned on each farm's own fault labels (0.618) and exceeds it when its settings come from another farm (0.553), at about a third of its false alarms (7--8 against 22--27 of 50 normal periods); none of these differences is significant across 95 datasets. Condition normalisation cuts false flags near rated power five-fold but not at low load, where most false alarms start. Alarms come a median of 137~h before the fault, with a median 63 full-load hours of production in that window. Two months of a turbine's own history match a full year, while fleet and cross-farm models do not replace it. Ten of the 45 faults leave no trace that any detector finds.
+\end{abstract}
+
+\begin{highlights}
+\item Seven label-free detectors tested on all 95 CARE-to-Compare wind turbine datasets
+\item Leakage-safe protocol: time-ordered splits, settings fixed before any test result
+\item Regime-aware thresholds lift every detector; PCA reaches a CARE score of 0.614
+\item Matches the benchmark authors' label-tuned detector with a third of false alarms
+\item Two months of own SCADA history suffice; ten faults evade every detector
+\end{highlights}
+
+\begin{keyword}
+Wind turbine \sep SCADA \sep Condition monitoring \sep Anomaly detection \sep Normal behaviour model \sep Data leakage
+\end{keyword}
+
+\end{frontmatter}
+
+%% ---------------------------------------------------------------------------
+\section{Introduction}
+\label{sec:intro}
+
+Operation and maintenance (O\&M) is a large and growing share of the cost of wind energy, above all offshore, where access depends on weather windows and vessels and a single unplanned failure can keep a turbine idle for weeks \cite{carroll2016,ren2021}. Every hour that a turbine is down is renewable energy not produced. Condition-based maintenance tries to find faults early enough to plan repairs into low-wind periods, order parts in advance and avoid secondary damage. The Supervisory Control and Data Acquisition (SCADA) system that every modern turbine already has records ten-minute statistics of hundreds of signals at no extra cost, and it is therefore the natural data source for fleet-wide monitoring \cite{tautz2017,stetco2019,pandit2023}.
+
+The dominant approach is the normal-behaviour model (NBM): a model learns how the signals of a healthy turbine relate to each other and to the operating point, and a large deviation flags a possible fault \cite{zaher2009,schlechtingen2013,schlechtingen2014,bangalore2015}. Autoencoders, which reconstruct all signals at once through a narrow layer, have become the most common NBM in recent work \cite{helbing2018,zhao2018,renstrom2020,gonzalez2022}, and a recent comparison of NBM approaches on operational farms found that model choice matters less than how the model is trained and thresholded \cite{chesterman2023}.
+
+Three problems make published results hard to use. First, many studies split rows at random. Rows from the days before a fault then sit in the training set, the model learns the developing fault as normal behaviour, and the neighbouring test rows become easy to predict. This is a textbook case of data leakage \cite{kaufman2012,kapoor2023}, and it inflates reported accuracy. Second, most studies cover one turbine, one farm or a handful of hand-picked faults, so the result depends on which faults were chosen. Third, alarm thresholds and model settings are often tuned on the same labelled faults that are then used for evaluation, so the reported score is an upper bound that an operator, who has no labels for the next fault, cannot reach.
+
+The CARE-to-Compare benchmark \cite{gueck2024} addresses the second problem. It holds 95 datasets from 36 turbines in one onshore and two offshore farms, each with about a year of training data and a labelled prediction window that ends in a documented fault or is a normal period. It also defines the CARE score, which combines how much of each fault is flagged, how early, how reliably at the event level, and how quiet the detector stays when nothing is wrong. The benchmark authors report a CARE score of 0.66 for an autoencoder whose architecture, learning rate and thresholds were tuned per farm \cite{gueck2024}. Their detector, EnergyFaultDetector (EFD), is open source. Other work on the same data reports row-level scores under a random split \cite{nair2025}, which cannot be compared with the benchmark's own score.
+
+This paper asks how far label-free detection can go on the full benchmark when nothing is tuned on the test data, and what limits it. It extends our conference paper \cite{ananth2027} with a new split protocol, three new detectors, operating-regime analysis and regime-aware thresholds, a full rerun of the benchmark authors' detector, lead time and energy at risk, short-history and cross-farm transfer experiments, and a detectability analysis. Its contributions are:
+\begin{itemize}
+\item a leakage-safe evaluation protocol, fixed before any test result was seen, applied to seven detectors on all 95 datasets with three seeds and paired, label-stratified bootstrap tests (Section~\ref{sec:protocol});
+\item a regime-aware threshold, one quantile per operating regime of each turbine, which lifts every detector and makes the best label-free detectors statistically level with the benchmark authors' detector tuned on each farm's own labels, at about a third of its false alarms (Sections~\ref{sec:detection}--\ref{sec:regimes});
+\item an analysis of where the operating point helps and hurts: condition normalisation removes most false flags near rated power but none at low load (Section~\ref{sec:regimes});
+\item the first estimate on this benchmark of how much warning operators get and how much energy is produced in that window, by fault category (Section~\ref{sec:lead});
+\item an answer to how much history a new turbine needs, and whether fleet or cross-farm models can stand in for it (Section~\ref{sec:history});
+\item a detectability ceiling: the faults that no detector, ours or the authors', finds in ten-minute data (Section~\ref{sec:ceiling}).
+\end{itemize}
+All code, settings, run logs and result tables are public (Section~\ref{sec:data}).
+
+%% ---------------------------------------------------------------------------
+\section{Related work}
+\label{sec:related}
+
+\paragraph{Normal-behaviour models} Early NBMs predicted one temperature, such as a gearbox bearing or generator winding temperature, from a few operating inputs and flagged large residuals \cite{zaher2009,schlechtingen2013,bangalore2015}. Inputs physically coupled to the target improve the fit but can hide the fault \cite{felgueira2019}, and change-point detection keeps NBMs robust to shifts caused by maintenance \cite{letzgus2020}. Data-mining and classification approaches predict specific faults from SCADA data and status logs \cite{kusiak2011,kusiak2012,leahy2018,beretta2021}, but they need labelled faults of each type. Deep NBMs, autoencoders and LSTM autoencoders model all signals at once \cite{helbing2018,zhao2018,renstrom2020}. Autoencoder anomalies have been checked against maintenance records \cite{lutz2020} and attributed to input signals \cite{roelofs2021}, and transfer learning lets a model trained on one turbine serve another \cite{roelofs2024}. Reviews note that most studies use one site and private data, which makes comparison difficult \cite{tautz2017,stetco2019,pandit2023}.
+
+\paragraph{Thresholds and operating conditions} A healthy turbine's reconstruction error depends on the operating point: rated power, gusts, cut-in and cut-out produce rare states that the model reconstructs poorly. EFD handles this with an adaptive threshold, a second network that predicts the expected error, tuned per farm \cite{gueck2024}. Chesterman et al. \cite{chesterman2023} likewise found that the choice of threshold and of training data influences results as much as model type. We test a simpler alternative that needs no second network and no labels.
+
+\paragraph{Evaluation practice} Leakage through random splits and test-set tuning is a known cause of irreproducible results in machine-learning-based science \cite{kaufman2012,kapoor2023}, and the REFORMS checklist sets out reporting standards \cite{kapoor2024}. The CARE score extends event-level scoring ideas from anomaly benchmarks \cite{lavin2015} to wind turbines and is the first to weigh normal periods as heavily as faults \cite{gueck2024}. Table~\ref{tab:related} places this work against prior studies that use public multi-turbine data.
+
+\begin{table}[t]
+\centering
+\caption{Evaluation setup of this work against prior studies on public wind turbine SCADA data. Attr.: attribution checked against operator labels.}
+\label{tab:related}
+\small
+\begin{tabular}{@{}p{0.17\linewidth}p{0.12\linewidth}p{0.15\linewidth}p{0.17\linewidth}p{0.18\linewidth}c@{}}
+\toprule
+Study & Data & Split & Thresholds tuned on & Detectors & Attr.\\
+\midrule
+Gück et al. \cite{gueck2024} & 95 datasets & time-ordered & each farm's labels & AE (EFD), baselines & no\\
+Roelofs et al. \cite{roelofs2024} & 1 farm & time-ordered & healthy data & AE, transfer & no\\
+Nair et al. \cite{nair2025} & CARE subset & random 70/15/15 & test split & VAE, LSTM-AE, ensemble & no\\
+This work & 95 datasets & time-ordered & no labels (LOFO as check) & 7 + EFD rerun & yes\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%% ---------------------------------------------------------------------------
+\section{Data and leakage-safe protocol}
+\label{sec:protocol}
+
+\subsection{The CARE-to-Compare benchmark}
+CARE-to-Compare \cite{gueck2024} holds 95 datasets from 36 turbines in three farms. Farm A is onshore in Portugal (12 faults, 10 normal periods, 86 SCADA columns); farms B and C are offshore in Germany (6 and 9; 27 and 31; 257 and 957 columns).\footnote{Counts from the event files of the Zenodo version used (record 15846963): 45 fault and 50 normal datasets; the dataset paper lists 44 and 51.} Each dataset covers one turbine with about a year of training data at ten-minute resolution and a prediction window of 4 to 98 days that either ends in a labelled fault or is a normal period. Status codes 0 and 2 count as normal operation. Each farm publishes a plain-language description of every sensor, and most faults carry a short operator note on the root cause, which we map to ten plant areas (pitch and hub, yaw, hydraulics and brakes, cooling, gearbox, generator, rotor and drive train, nacelle and tower, electrical, environment) by ordered keyword rules.
+
+\subsection{Splits and fitting rules}
+All rules below were fixed and committed to the public repository before any test result was produced. Every statistic is fitted on the training year only; the prediction window is never seen before scoring. Models use only normal-status training rows. Following the benchmark's reference code, rows with usable wind (5--\SI{20}{m/s}) but almost no output (below 2\% of the training 99th percentile of power) are dropped, because a rotor at rest in good wind is curtailed or stopped rather than healthy. Identifier, status, angle, counter, constant and mostly-missing channels are removed; gaps up to one hour are forward-filled and the rest take the training median; channels are standardised on fit rows and clipped to $\pm10$.
+
+The remaining training rows are split in time order into four consecutive slices (Fig.~\ref{fig:framework}): fit rows $F$ (75\%) train the detector; $V$ (10\%) is used only for early stopping; $C_a$ (7.5\%) fits the condition model; and $C_b$ (7.5\%) sets the alarm threshold. No slice is used for two purposes, so the condition model is fitted on rows that the detector never saw, and the threshold on rows that neither saw. The conference version of this work shared one slice between early stopping and calibration; the full protocol of each run is recorded in its log.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[font=\footnotesize, node distance=4mm,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=8mm, inner sep=3pt},
+  arr/.style={-{Latex[length=2mm]}, thick}]
+\node[box, fill=blue!8, minimum width=48mm] (F) {$F$: fit rows (75\%)\\detector training};
+\node[box, fill=blue!4, right=0mm of F, minimum width=14mm] (V) {$V$ (10\%)\\early stop};
+\node[box, fill=orange!12, right=0mm of V, minimum width=14mm] (Ca) {$C_a$\\condition};
+\node[box, fill=orange!22, right=0mm of Ca, minimum width=14mm] (Cb) {$C_b$\\threshold};
+\node[box, fill=gray!12, right=3mm of Cb, minimum width=18mm] (P) {prediction\\window};
+\node[above=1mm of F.north west, anchor=south west] {training year, in time order (normal status only)};
+\node[box, below=9mm of F.south west, anchor=north west, minimum width=26mm] (D) {detector $D$\\score $e(t)$};
+\node[box, right=4mm of D, minimum width=30mm] (G) {condition model $g(u)$\\$r=\log e - g(u)$};
+\node[box, right=4mm of G, minimum width=22mm] (S) {causal 6\,h\\median $\tilde r$};
+\node[box, right=4mm of S, minimum width=30mm] (T) {threshold $\tau_k$ per\\operating regime $k$};
+\node[box, below=8mm of T, minimum width=30mm] (A) {criticality counter\\alarm at $c\ge 72$};
+\node[box, left=4mm of A, minimum width=30mm] (E) {CARE score, bootstrap,\\lead time, energy at risk};
+\node[box, left=4mm of E, minimum width=30mm] (At) {plant-area attribution\\vs operator notes};
+\draw[arr] (F.south -| D.north) -- (D.north);
+\draw[arr] (D) -- (G); \draw[arr] (G) -- (S); \draw[arr] (S) -- (T); \draw[arr] (T) -- (A);
+\draw[arr] (A) -- (E); \draw[arr] (E) -- (At);
+\draw[arr, dashed] (Ca.south) |- ($(G.north)+(0,3mm)$) -- (G.north);
+\draw[arr, dashed] (Cb.south) |- ($(T.north)+(0,5mm)$) -- (T.north);
+\end{tikzpicture}
+\caption{Leakage-safe framework. Each slice of the training year serves one purpose only; $u(t)$ holds wind speed, active power, rotor speed and ambient temperature. Detectors learn from normal fit rows; the condition model and the threshold each use their own later calibration slice; nothing is fitted on the prediction window.}
+\label{fig:framework}
+\end{figure}
+
+\subsection{Scoring}
+Rows are flagged when their score exceeds the threshold, and alarms use the benchmark's criticality counter \cite{gueck2024}: $c(t)=c(t-1)+1$ for a flagged row with normal status, $c(t)=\max(c(t-1)-1,0)$ for a clean row with normal status, and $c$ is held for abnormal status. An alarm is raised when $c\ge72$, i.e.\ after 12~h of net abnormal behaviour.
+
+The CARE score \cite{gueck2024} combines four parts. Coverage (Cov) is the row-wise $F_{0.5}$ inside fault windows; accuracy (Acc) is the share of unflagged rows in normal datasets; reliability (Rel) is the event-wise $F_{0.5}$ over all 95 datasets, counting a dataset as alarmed if $c$ ever reaches 72; earliness (Earl) weights flagged rows by their position in the fault window, falling linearly to zero after the first quarter, as in the authors' reference code. They combine as
+\begin{equation}
+\mathrm{CARE}=\tfrac{1}{5}\left(\mathrm{Cov}+\mathrm{Earl}+\mathrm{Rel}+2\,\mathrm{Acc}\right),
+\label{eq:care}
+\end{equation}
+where accuracy counts twice so that the 50 normal periods weigh as much as the 45 faults. The score is 0 if no dataset raises an alarm and equals the accuracy if that falls to 0.5 or below. Because $F_{0.5}$ favours precision, false alarms cost more than misses. Random predictions score 0.5.
+
+Two configurations are compared with a paired, label-stratified bootstrap over datasets: fault and normal datasets are resampled separately 1000 times, both CARE scores are recomputed on each draw (averaged over seeds where seeded), and the 2.5th and 97.5th percentiles of their difference give a 95\% interval \cite{efron1993}. Proportions carry Wilson intervals \cite{wilson1927}.
+
+\subsection{What tuning is worth}
+The benchmark's 0.66 came from per-farm tuning on labels \cite{gueck2024}. To see how much tuning is worth without touching the test data, the threshold quantile $q\in\{0.95,0.975,0.99,0.995,0.999\}$ and counter $k\in\{36,72,144\}$ are chosen by CARE on two farms and applied unchanged to the third; repeating this for each farm gives a leave-one-farm-out (LOFO) score for all 95 datasets. Choosing them on the test data itself gives an optimistic in-sample ceiling.
+
+%% ---------------------------------------------------------------------------
+\section{Methods}
+\label{sec:methods}
+
+\subsection{Detectors}
+The dense autoencoder (AE) maps $d$ inputs through layers of 256, 64, 16, 64 and 256 ReLU units to a linear output, trained with Adam \cite{kingma2015} (learning rate $10^{-3}$, batch 256, at most 40 epochs, early stopping after five epochs without improvement on $V$) in PyTorch \cite{paszke2019}. Its score is the mean squared reconstruction error $e(t)=\frac{1}{d}\lVert x(t)-\hat x(t)\rVert_2^2$. A conditional AE (CAE) also receives the four scaled operating conditions at its input and next to its code. An LSTM autoencoder \cite{hochreiter1997} encodes the last six rows (one hour) and scores row $t$ by the error of the window ending at $t$, so it never looks ahead. Principal component analysis (PCA) keeps 95\% of the variance and scores the reconstruction error \cite{jolliffe2016}; a Mahalanobis detector scores the squared Mahalanobis distance \cite{mahalanobis1936} under a shrunk covariance; Isolation Forest uses 200 trees \cite{liu2008}; and a physics-structured thermal model fits each component temperature to ambient temperature, power, power squared and rotor speed through first-order lags of 1 and 6~h. Classical models use scikit-learn \cite{pedregosa2011}. Seeded detectors (AE, CAE, LSTM AE, Isolation Forest) are run with seeds 0, 1 and 2; PCA, Mahalanobis and the thermal model are deterministic. A late fusion averages the ranks, within $C_b$, of the AE, PCA, LSTM AE and Mahalanobis scores and is thresholded like a single detector.
+
+\subsection{Condition normalisation and smoothing}
+Let $u(t)$ hold wind speed, active power, rotor speed and ambient temperature. A histogram gradient-boosting regressor $g$ (200 trees, learning rate 0.05) is fitted on $C_a$, whose rows no detector was trained on, to predict the typical healthy log-score at each operating point:
+\begin{equation}
+r(t)=\log e(t)-g\bigl(u(t)\bigr).
+\label{eq:cn}
+\end{equation}
+$r(t)$ is the part of the score that the operating point does not explain; the logarithm compares observed and expected scores as a ratio. A causal 6-hour rolling median then gives $\tilde r(t)$, using only current and past rows. Every detector is reported raw, smoothed, normalised, and with both steps (the full pipeline).
+
+\subsection{Operating regimes and regime-aware thresholds}
+Each turbine's rated power $\Prated$ is estimated as the 99th percentile of active power on its fit rows. Rows are assigned to three regimes by $P/\Prated$: low load and cut-in ($<10\%$), partial load (10--90\%) and near rated ($\ge90\%$). The single threshold $\tau$ is the 99th percentile of the score on $C_b$. The regime-aware threshold uses one 99th percentile $\tau_k$ per regime $k$ on $C_b$, falling back to $\tau$ for a regime with fewer than 200 calibration rows. We also tested a low-load gate, which ignores flags below 10\% of $\Prated$, and a regime gate combining both. Unlike the rest of the protocol, these rules were designed after the regime analysis of Section~\ref{sec:regimes} had been seen; the regime boundaries were kept at the values fixed beforehand, and we report the sensitivity to other boundaries.
+
+\subsection{Reference detector}
+To compare against the state of the art on identical scoring, we reran the benchmark authors' EnergyFaultDetector (version 0.8.1) in its own environment, with each farm's published settings (architecture, learning rate, adaptive-threshold parameters) and three runs. Three configurations are reported: \emph{own-farm}, each farm scored with its own settings, which the authors tuned on that farm's labels; \emph{other farms}, each farm scored with the settings of another farm (A with C's, B with C's, C with B's), which is what an operator of a new farm would have; and \emph{oracle}, the best setting per farm chosen on the test labels.
+
+\subsection{Attribution, lead time and energy at risk}
+For an alarm, the error ratio $\rho_j=\bar\varepsilon_{j,\mathrm{fault}}/\bar\varepsilon_{j,\mathrm{healthy}}$ of each channel $j$ measures how much worse the AE reconstructs it in the fault window than on healthy rows. Plant areas are ranked by the mean, the sum or a top-10 vote of their channels' ratios, and compared with the operator's root cause on the 40 faults whose notes name an area. Floors are a random ranking, the model-free mean ratio of absolute $z$-scores, and always naming the most common area (an oracle, since it uses the labels).
+
+Lead time is the time from the first alarm to the end of the fault window. Energy at risk is the energy the turbine produced between the first alarm and the end of the fault window, expressed in full-load hours ($E/\Prated$). It measures the production exposed to a fault after the warning, not the energy saved, which would need repair and downtime records that the benchmark does not contain.
+
+\subsection{Short history and transfer}
+To ask how much history a new turbine needs, all farms are mapped to a shared feature space of plant-area averages, and an AE with the full pipeline is trained in three settings: on the first $N\in\{7,14,30,60\}$ days of the target turbine's own history (split 60/10/15/15 into fit, early-stopping and two calibration slices); on the other turbines of the same farm, calibrated on $N$ days of the target (same-farm fleet); and on the two other farms, calibrated on $N$ days of the target. A cold start calibrates on the source farms only. All settings are pooled over the 95 datasets, with three seeds.
+
+\subsection{Detectability ceiling}
+For each fault we record whether any of our 96 detector, post-processing and threshold-rule combinations, in any seed, ever raises an alarm in its window, and likewise for EFD with own-farm settings. A fault that no combination alarms is taken as undetectable in ten-minute SCADA data by current NBMs. This union is a generous ceiling, since no single detector reaches it.
+
+%% ---------------------------------------------------------------------------
+\section{Results}
+\label{sec:results}
+
+\subsection{Detection on all 95 datasets}
+\label{sec:detection}
+Table~\ref{tab:care} gives the CARE score of each detector. With all settings fixed, every main detector except Isolation Forest scores between 0.55 and 0.61, clearly above random. Three trends stand out. First, simple linear detectors are as good as deep ones: PCA with the full pipeline (0.604) and Mahalanobis with smoothing (0.595) are statistically level with the AE (PCA over AE $+0.018$, 95\% CI $-0.024$ to 0.060). Second, the recurrent model is worse: the LSTM AE scores 0.068 below the AE on raw scores (CI $-0.111$ to $-0.032$), although post-processing narrows the gap to 0.019 (n.s.). Third, post-processing matters most for weak detectors: Isolation Forest rises from 0.475 to 0.525 with the full pipeline ($+0.050$, CI 0.008 to 0.094), whereas none of the AE post-processing differences is significant. A design detail is worth reporting because it appears in published code: an AE with a sigmoid output layer, which cannot reproduce negative standardised values, costs 0.084 (CI 0.033 to 0.137). The rank fusion of AE, PCA, LSTM AE and Mahalanobis scores reaches 0.604 with the fewest false alarms of the strong detectors (3.7 of 50).
+
+\begin{table}[t]
+\centering
+\caption{CARE score on all 95 datasets (mean over three seeds where seeded; s.d.\ $\le0.013$). Smooth: causal 6~h median; CN: condition normalisation; Full: both. Det.: faults alarmed of 45; FA: normal periods alarmed of 50 (full pipeline, single threshold). Regime: full pipeline with regime-aware thresholds. Random predictions score 0.5.}
+\label{tab:care}
+\small
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Detector & Raw & Smooth & CN & Full & Det. & FA & Regime\\
+\midrule
+PCA                 & 0.585 & 0.594 & 0.567 & 0.604 & 17.0 & 9.0 & \textbf{0.614}\\
+Mahalanobis         & 0.586 & 0.595 & 0.578 & 0.589 & 15.0 & 8.0 & 0.611\\
+Conditional AE      & 0.591 & 0.588 & 0.575 & 0.593 & 14.7 & 6.0 & 0.605\\
+Autoencoder (AE)    & 0.587 & 0.592 & 0.581 & 0.586 & 13.3 & 6.3 & 0.604\\
+LSTM AE             & 0.519 & 0.559 & 0.514 & 0.567 & 10.3 & 4.3 & 0.580\\
+Thermal model       & 0.550 & 0.554 & 0.550 & 0.555 & 10.0 & 5.0 & 0.572\\
+Isolation Forest    & 0.475 & 0.504 & 0.301 & 0.525 & 9.7 & 8.0 & 0.531\\
+\midrule
+Fusion$^{a}$ & -- & -- & -- & 0.604 & 15.0 & 3.7 & --\\
+\bottomrule
+\end{tabular}
+\par\smallskip\raggedright\footnotesize $^{a}$Mean rank of AE, PCA, LSTM AE and Mahalanobis scores.
+\end{table}
+
+Tuning thresholds on the other two farms (LOFO) raises the full pipeline to 0.608 for the AE, 0.610 for PCA, 0.611 for the LSTM AE and 0.617 for Mahalanobis. Tuning chose the lowest quantile (0.95, occasionally 0.975) for almost every detector and farm, so the fixed 99th percentile is conservative: it trades detections for silence. Tuning on the test data itself, an optimistic ceiling, gives at most 0.627 (Mahalanobis). Threshold tuning therefore closes only part of the distance to the published 0.66.
+
+\subsection{Comparison with the benchmark authors' detector}
+\label{sec:efd}
+Our rerun of EFD reproduces the authors' published per-event results: the per-event rows agree for all 285 models and the alarm decision agrees in 97\% of them (coverage 0.478 against 0.476 published, accuracy 0.834 against 0.844). Under the CARE implementation of the authors' reference code, EFD scores 0.618 with each farm's own label-tuned settings, 0.553 with settings from another farm, and 0.639 with oracle settings; the published 0.66 differs from our 0.618 mainly through the earliness definition and normal-status handling of the dataset paper, which we do not reproduce in either system so that both are scored identically.
+
+Fig.~\ref{fig:detectors}a places the label-free detectors against these references. With regime-aware thresholds, PCA (0.614), Mahalanobis (0.611), CAE (0.605) and AE (0.604) are within 0.014 of EFD with own-farm settings, and 0.05--0.06 above EFD when its settings come from another farm, the situation of an operator who has no labelled faults for the farm. The paired bootstrap does not separate them in either direction: PCA with the single threshold against EFD own-farm $-0.014$ (CI $-0.080$ to 0.056), against EFD other farms $+0.050$ (CI $-0.026$ to 0.118); the AE, CAE and Mahalanobis results are similar. Ninety-five datasets cannot resolve CARE differences much smaller than about 0.07.
+
+The operating points differ sharply (Fig.~\ref{fig:detectors}b). EFD with own-farm settings alarms on 28.3 of 45 faults but also on 21.7 of 50 normal periods; with other farms' settings, 27.0 and 27.0. Our regime-aware detectors alarm on 11--19 faults with 7--9 false alarms. The two systems reach a similar CARE score by different routes: EFD by sensitivity, ours by precision. For an operator, who must send a technician or a vessel for each alarm, a false-alarm rate of 43--54\% of healthy periods is a material cost, particularly offshore \cite{carroll2016,ren2021}.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig2_detectors.png}
+\caption{(a) CARE score of each label-free detector (full pipeline, $n=95$ datasets, mean over seeds) with a single 99th-percentile threshold (open) and regime-aware thresholds (filled), against the benchmark authors' detector EFD with settings tuned on each farm's own labels (solid), with settings from another farm (dashed), and random predictions (dotted). (b) Operating points: faults alarmed (of 45) and normal periods alarmed (of 50) for our seven regime-aware detectors and three EFD configurations.}
+\label{fig:detectors}
+\end{figure}
+
+\subsection{Operating regimes}
+\label{sec:regimes}
+Condition normalisation helps where the operating point explains the score, and nowhere else (Fig.~\ref{fig:regimes}). Near rated power, which covers 8\% of healthy rows, it cuts the AE's flag rate on healthy rows five-fold, from 0.038 to 0.007, and raises the separability of fault and healthy rows (AUC) from 0.59 to 0.67. In partial load (60\% of rows) the flag rate falls from 0.031 to 0.017 and AUC rises from 0.60 to 0.62. At low load and cut-in (33\% of rows), nothing changes (0.037 against 0.038; AUC 0.60 in both), and this regime is where most false alarms start. Overall, normalisation alone lowers false alarms but also lowers detections (from 10.7 to 10.3 faults for the AE), because part of the fault signal rises with load and the condition model learns to expect it \cite{felgueira2019}.
+
+This suggested giving each regime its own threshold. With the full pipeline, regime-aware thresholds raise CARE for every detector (Table~\ref{tab:care}): AE $+0.018$ (CI 0.000 to 0.041), Mahalanobis $+0.022$ (CI 0.002 to 0.054), CAE $+0.012$, PCA $+0.010$, LSTM AE $+0.013$ and the thermal model $+0.017$. The gain comes from detections (AE 13.3 to 16.7 faults) at a small cost in false alarms (6.3 to 7.3). It holds for regime boundaries of 5/95, 10/90, 15/85 and 20/80\% of $\Prated$; at 20/80 the AE reaches 0.614 and Mahalanobis 0.628, but we keep the boundaries fixed in advance as the primary result. Ignoring flags at low load, the obvious alternative, costs 0.05--0.08 for every detector (all significant): faults that start at low load are lost. Because the rule was designed after the regime analysis, we regard it as a well-motivated hypothesis confirmed on this benchmark rather than a pre-registered result.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_regimes.png}
+\caption{Autoencoder by operating regime (share of each turbine's $\Prated$), pooled over 95 datasets and three seeds. (a) Share of healthy rows flagged at the single 99th-percentile threshold, raw and condition-normalised scores (no smoothing); error bars: s.d.\ over seeds. (b) Separability (AUC) of fault-window rows against rows of normal periods.}
+\label{fig:regimes}
+\end{figure}
+
+\subsection{Lead time, energy at risk and fault categories}
+\label{sec:lead}
+With the full pipeline and a single threshold, the AE alarms on 13.3 of 45 faults (30\%, 95\% CI 18--43\%); 9.7 are alarmed at least 72~h and 6.0 at least a week before the end of the fault window (13\%, CI 6--26\%). The median lead time is 137~h. PCA alarms on 17 faults, 12 of them at least 72~h ahead, with a median lead time of 158~h. The median energy at risk after the first AE alarm is 63 full-load hours (PCA: 44), i.e.\ the turbine produced the equivalent of two to three days at rated power between the warning and the end of the fault window, during which a repair could be planned. When the detectors alarm, they are usually right: no alarm preceded a fault window in the AE pipeline, and event-level precision is 0.64--0.69 for the neural detectors and PCA.
+
+Recall differs by subsystem: rotor and drive train 2 of 3 faults, hydraulics and brakes 5 of 9, and generator 1 of 2 are found most often; yaw (0 of 2), cooling (0 of 1), gearbox (1 of 6) and electrical (2 of 8) least. Most categories have fewer than ten events, so these rates carry wide intervals and indicate tendencies only.
+
+\subsection{Attribution against operator notes}
+Plant-area attribution names an area in the operator's note first for 33--35\% of the 40 labelled faults (AE error ratio rules) and within the top three for 56--63\%. This is well above a random ranking (12\% and 35\%) and above the model-free $z$-score rule (23\%), so the AE adds information beyond raw deviations. It only matches, however, the prior of always naming the most common area, pitch and hub (30\% and 70\%), which an operator would know. The top-ranked area is the same across the three seeds for 80\% of faults. Attribution narrows the search but does not yet beat an operator's prior on what usually fails.
+
+\subsection{How much history does a turbine need?}
+\label{sec:history}
+Fig.~\ref{fig:history} shows the short-history experiments in the shared plant-area feature space. With a full year, an own-turbine model scores 0.557 there (below the 0.586 of the full feature set, as expected from the coarser inputs). Sixty days of the turbine's own data score 0.571, level with a full year. Below a month, false alarms dominate: with 7 days, the own-turbine model alarms on 43.7 of 50 normal periods, and CARE falls to 0.497. Models trained on the same farm's other turbines and calibrated on $N$ days of the target do no better than the turbine's own model at any $N$ (0.564 at 60 days). Models from other farms do worse (0.531 at 60 days, 0.497 with a full calibration year), and a cold start that calibrates on the source farms only fails outright (0.392), alarming on 44 of 50 normal periods. The one exception is the two offshore farms transferred to the onshore farm, which reaches 0.59 in a cold start. In practice, a new turbine needs about two months of its own healthy data; fleet and cross-farm models do not replace this, consistent with the turbine-specific behaviour reported for transfer learning on this data \cite{roelofs2024}.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{figures/fig4_history.png}
+\caption{Effect of the target turbine's history (7--60 days, or the full training year, $\approx365$ days) in the shared plant-area feature space, AE with full pipeline, pooled over 95 datasets; error bars: s.d.\ over three seeds. Own turbine: trained and calibrated on the target's own first $N$ days. Same-farm fleet: trained on the farm's other turbines, calibrated on $N$ target days. Other farms: trained on the two other farms, calibrated on $N$ target days.}
+\label{fig:history}
+\end{figure}
+
+\subsection{Detectability ceiling}
+\label{sec:ceiling}
+Across all 96 of our detector and rule combinations, 32 of the 45 faults raise at least one alarm; EFD with own-farm settings alarms on 29; together, 35 (Fig.~\ref{fig:ceiling}). Twenty-six faults are found by both, six only by our detectors and three only by EFD. Ten faults are found by no method: three pitch and hub faults and one gearbox fault in farm C, one unspecified fault in farm C, three hydraulic and brake faults, one electrical and one gearbox fault in farm A. Short electrical and communication faults, and pitch-system faults whose signals are dominated by the controller, leave little trace in ten-minute averages. No change of detector or threshold can recover them; they need higher-resolution data or other sensors. The ceiling also shows that roughly a quarter of the benchmark's faults, and so part of the gap between any detector and a perfect score, lies outside the reach of SCADA-based normal-behaviour models.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.55\textwidth]{figures/fig5_detectability.png}
+\caption{Faults (of 45) by operator fault category, alarmed by both our detectors and EFD, by ours only, by EFD only, or by no detector. Ours: any of 96 detector, post-processing and threshold combinations in any seed. EFD: own-farm settings, any run.}
+\label{fig:ceiling}
+\end{figure}
+
+\subsection{Feature set, robustness and compute}
+Using only the average value of each signal, as the dataset authors now advise, leaves the AE's overall score unchanged (0.592 raw, 0.593 full pipeline, against 0.587 and 0.586 with all statistics) but shifts it between farms: farm B, where many minimum, maximum and standard-deviation channels are implausible, rises from 0.588 to 0.644, while farm A falls from 0.595 to 0.566. PCA loses with averages only (0.578 against 0.604). Corrupting the prediction window with Gaussian noise or missing entries, with a fixed threshold, mainly raises false alarms (AE seed 0: from 6 to 11 and 25 of 50 at noise levels $\sigma=0.1$ and 0.3), while CARE barely moves (0.60--0.62), because extra detections in fault windows offset the false alarms: the score alone can hide a sensor problem, and the threshold must be recalibrated when sensor quality changes. On a single T4 GPU, fitting the AE takes about 11~s per turbine-year and PCA under 0.1~s; scoring 1000 rows takes about 1~ms or less, cheap enough for a ten-minute SCADA stream on one edge computer.
+
+%% ---------------------------------------------------------------------------
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{What the protocol changes} Under a protocol that keeps every test label out of every choice, the best label-free detectors reach CARE scores of 0.60--0.61, matching a detector tuned on each farm's own labels and exceeding it when those labels are not available. The common practice of tuning on the evaluation data, or of splitting at random, would hide this comparison: the published 0.66 and our 0.618 rerun both depend on per-farm labels that an operator does not have for the next fault. We therefore recommend that results on CARE-to-Compare report a label-free or leave-one-farm-out score alongside any tuned score, and paired intervals for every comparison.
+
+\paragraph{Benchmark resolution} With 45 faults and 50 normal periods, the 95\% interval of a CARE difference spans about $\pm0.07$. Most improvements claimed for new detectors fall well within this range. The differences that do resolve on this benchmark are large ones: a sigmoid output, an LSTM on raw scores, Isolation Forest's gain from post-processing, the cost of a low-load gate. Claims of a better detector on this benchmark should be tested with paired intervals over datasets, not by comparing two means.
+
+\paragraph{Simple models suffice} PCA and Mahalanobis distance are level with deep autoencoders and fit in a fraction of a second. For fleet operators, who must maintain one model per turbine, this is a practical argument for linear NBMs with careful post-processing, and for spending effort on thresholds and operating-regime handling rather than on architectures.
+
+\paragraph{Operating point and energy} Our detectors run at high precision and moderate recall; EFD at high recall and a high false-alarm rate. Which is better depends on the cost of a site visit relative to the cost of a missed fault, which differs onshore and offshore. Regime-aware thresholds move our detectors towards more detections at little cost in false alarms, and the LOFO results show that lowering the quantile moves them further if the operator accepts more alarms. Where alarms come, they come early: a median of 137~h before the fault, with the equivalent of 63 hours at rated power produced in that window.
+
+\paragraph{Limitations} The regime-aware threshold was designed after seeing the regime analysis; the regime boundaries and the threshold quantile were fixed beforehand, and the result holds across boundaries, but it should be confirmed on another dataset. All results come from one benchmark of three farms; categories with fewer than ten faults carry wide intervals. Energy at risk measures production after the warning, not energy saved, since the benchmark publishes no repair or downtime records; for the same reason the work-order gate of our health index could not be fitted and removed almost no alarms at the gates tested. Plant areas were assigned to operator notes by the authors, and several faults involve more than one area. The EFD comparison uses our implementation of the CARE score for both systems; it reproduces the authors' per-event results but not their headline 0.66.
+
+%% ---------------------------------------------------------------------------
+\section{Conclusions}
+\label{sec:conclusions}
+On all 95 CARE-to-Compare datasets, with time-ordered splits, separate calibration slices and every setting fixed before testing:
+\begin{enumerate}
+\item Label-free detectors with condition normalisation, causal smoothing and regime-aware thresholds reach CARE scores of 0.60--0.61 (PCA 0.614, AE 0.604), statistically level with the benchmark authors' detector tuned on each farm's labels (0.618) and above it with another farm's settings (0.553), at about a third of its false alarms.
+\item PCA and Mahalanobis distance match deep autoencoders; an LSTM autoencoder is worse on raw scores; post-processing helps weak detectors most.
+\item Condition normalisation cuts false flags near rated power five-fold but does nothing at low load, where most false alarms start; one threshold per operating regime lifts every detector, while gating low load costs 0.05--0.08.
+\item Alarms come a median of 137~h before the fault, with 63 full-load hours of production in that window; 13\% of faults are alarmed at least a week ahead.
+\item About two months of a turbine's own history match a full year; same-farm fleet and cross-farm models do not replace it.
+\item Ten of 45 faults are found by no detector, ours or the authors', and mark the limit of ten-minute SCADA data.
+\end{enumerate}
+Future work should confirm the regime-aware threshold on another fleet, fit the alarm-to-work-order step to maintenance logs, and combine SCADA with higher-rate data for the faults that SCADA cannot see.
+
+%% ---------------------------------------------------------------------------
+\section*{Data and code availability}
+\label{sec:data}
+CARE-to-Compare is publicly available on Zenodo (record 15846963). All code, configuration, Kaggle notebooks, run logs and result tables are available at \url{https://github.com/bnsama29-cloud/ML-based-Digital-Twin-for-Predictive-maintenance-of-Offshore-Wind-Turbines}; the results in this paper were produced from branches \texttt{journal-v1} and \texttt{journal-v2}.
+
+\section*{CRediT authorship contribution statement}
+%% To be completed by the authors.
+\textbf{N. Ananth:} Conceptualization, Methodology, Software, Investigation, Writing -- original draft. \textbf{Roshan Kalirajan:} Software, Investigation, Validation. \textbf{Samarth B. N.:} Data curation, Investigation, Visualization. \textbf{Veena Gadad:} Supervision, Writing -- review \& editing.
+
+\section*{Declaration of competing interest}
+The authors declare that they have no known competing financial interests or personal relationships that could have appeared to influence the work reported in this paper.
+
+\section*{Funding}
+This research did not receive any specific grant from funding agencies in the public, commercial, or not-for-profit sectors.
+
+\section*{Declaration of generative AI and AI-assisted technologies in the manuscript preparation process}
+During the preparation of this work the authors used Claude (Anthropic) to assist with code, analysis scripts and drafting of the manuscript text. After using this tool, the authors reviewed and edited the content as needed and take full responsibility for the content of the published article.
+
+\bibliographystyle{elsarticle-num}
+\bibliography{references}
+
+\end{document}

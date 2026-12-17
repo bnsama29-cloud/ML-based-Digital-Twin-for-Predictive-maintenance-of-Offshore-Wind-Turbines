@@ -10,7 +10,7 @@ J1-J4, 37 + 58 in J5a + J5b, all 95 in J6. Built with
 | Detector | Label-free, fixed settings | Notes |
 |---|---|---|
 | PCA, cond. norm. + smoothing | **0.604** | 17 / 45 faults, 9 / 50 normal periods alarmed |
-| Fusion AE + LSTM + Mahalanobis, cond. norm. + smoothing | **0.604 ± 0.001** | fewest false alarms of the strong detectors (3.7) |
+| Fusion AE + PCA + LSTM + Mahalanobis (mean rank), cond. norm. + smoothing | **0.604 ± 0.001** | fewest false alarms of the strong detectors (3.7) |
 | Mahalanobis, smoothing | 0.595 | |
 | Conditional AE, cond. norm. + smoothing | 0.593 ± 0.010 | |
 | AE, smoothing / raw / cond. norm. + smoothing | 0.592 / 0.587 / 0.586 | |
