@@ -201,6 +201,7 @@ def run_dataset_avg(eid, farm, ev, feats, a):
                                          prep)
     bases["pca_avg"] = (L.score_pca(X[prep.fit_idx], X), prep)
     bases["three_sigma_avg"] = (L.score_three_sigma(X), prep)
+    bases["mahal_avg"] = (L.score_mahalanobis(X[prep.fit_idx], X), prep)
     store, meta = store_scores(df, prep, ev, eid, farm, bases)
     return store, meta, logs, chans
 

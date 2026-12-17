@@ -84,3 +84,21 @@ python pipeline/journal_analysis.py --inputs /tmp/fake/j1/benchmark --out /tmp/f
 python tests/fake_care.py /tmp/fake/data          # the run deletes dataset files it read
 python pipeline/run_transfer.py --data-dir /tmp/fake/data --out /tmp/fake/t --epochs 2
 ```
+
+## Round 2 (branch `journal-v2`): J6b and J7
+
+| Account | Notebook (GPU T4) | Output |
+|---|---|---|
+| 1 | J6b transfer, seed 0 | `results_j6b_s0.zip` |
+| 2 | J6b transfer, seed 1 | `results_j6b_s1.zip` |
+| 3 | J6b transfer, seed 2 | `results_j6b_s2.zip` |
+| 4 | J7 average values only | `results_j7.zip`, `results_j7_scores.zip` |
+
+Afterwards:
+```bash
+python pipeline/run_transfer.py --out results/journal/transfer_v2 --merge S0/results_t S1/results_t S2/results_t
+python pipeline/regime_alarms.py --inputs J1/benchmark J2/benchmark J3/benchmark J4/benchmark J7/benchmark \
+    --efd J5/benchmark --out results/journal/regime_alarms
+```
+`regime_alarms.py` (stored scores only): per-regime thresholds on C_b and a low-load gate,
+regime boundaries as fixed for journal_analysis.py; detectability ceiling over all detectors.

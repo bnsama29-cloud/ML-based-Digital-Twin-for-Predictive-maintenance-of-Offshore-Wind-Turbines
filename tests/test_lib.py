@@ -969,7 +969,11 @@ def test_transfer_run_end_to_end_on_synthetic_farms(tmp_path):
                        timeout=600)
     assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
     care = pd.read_csv(tmp_path / "t" / "tables" / "transfer_care.csv")
-    assert set(care["setting"]) == {"own", "fleet_same", "transfer_cal", "transfer_cold"}
+    days = (7, 14, 30, 60)
+    assert set(care["setting"]) == {"own", "fleet_same", "transfer_cal", "transfer_cold",
+                                    *(f"{k}_d{n}" for k in ("own", "fleet_same", "transfer")
+                                      for n in days)}
+    assert set(care[care.setting == "fleet_same"]["target"]) == {"A", "B", "C"}
     cross = care[care.setting.str.startswith("transfer")]
     assert not (cross["source"].str.split("+").apply(set)
                 .combine(cross["target"], lambda s, t: t in s)).any()

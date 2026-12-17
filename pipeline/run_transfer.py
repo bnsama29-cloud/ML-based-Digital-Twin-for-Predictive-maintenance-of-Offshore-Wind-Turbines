@@ -17,6 +17,11 @@ Settings for each target dataset (all leakage-safe, no fault label is used anywh
   transfer_cal   AE trained on another farm (or on both other farms), target turbine used
                  only for standardisation (fit rows), condition model (C_a) and threshold (C_b):
                  normal-only data, no model fitting on the target
+  own_dN         own-turbine model trained on only the first N days of normal operation
+                 (fit 60 % | V 10 % | C_a 15 % | C_b 15 % of those days)
+  fleet_same_dN  same-farm fleet model, target calibrated on its first N days only
+  transfer_dN    cross-farm model, target calibrated on its first N days only
+                 (C_a first half, C_b second half); N in HISTORY_DAYS = 7, 14, 30, 60
   transfer_cold  AE trained on another farm (or both), the target turbine is standardised
                  with its first COLD_DAYS days of normal operation only, and the condition
                  model and threshold come from the source farm's calibration slices: the
@@ -43,6 +48,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import wtpm_lib as L  # noqa: E402
 
 COLD_DAYS = 14                  # cold start: two weeks of normal operation
+HISTORY_DAYS = (7, 14, 30, 60)  # short target histories (days of eligible normal operation)
 SEEDS = (0, 1, 2)
 WIDTHS = (32, 16, 6)
 ROWS_PER_SOURCE = 5000          # fit rows drawn per source dataset for a fleet model
@@ -61,11 +67,19 @@ def area_matrix(Z: np.ndarray, subs: np.ndarray, areas: list[str]) -> np.ndarray
     return out
 
 
-def cold_rows(prep) -> np.ndarray:
-    """The first COLD_DAYS days of eligible (normal, non-idle) training rows."""
+def cold_rows(prep, days: int = COLD_DAYS) -> np.ndarray:
+    """The first `days` days of eligible (normal, non-idle) training rows."""
     ts = prep.df["time_stamp"].to_numpy()
     first = ts[prep.fit_idx[0]]
-    return prep.fit_idx[ts[prep.fit_idx] < first + np.timedelta64(COLD_DAYS, "D")]
+    return prep.fit_idx[ts[prep.fit_idx] < first + np.timedelta64(days, "D")]
+
+
+def short_split(rows: np.ndarray):
+    """Chronological split of a short history for a model trained on it:
+    fit 60 % | V 10 % | C_a 15 % | C_b 15 %."""
+    n = len(rows)
+    a, b, c = int(0.6 * n), int(0.7 * n), int(0.85 * n)
+    return rows[:a], rows[a:b], rows[b:c], rows[c:]
 
 
 def standardise(raw: pd.DataFrame, rows: np.ndarray) -> np.ndarray:
@@ -97,7 +111,14 @@ def features_of(eid, farm, ev, feats, data_dir):
     U_full = L.scaled_conditions(prep)
     mu, sd = prep.op[cold].mean(axis=0), prep.op[cold].std(axis=0) + 1e-8
     U_cold = np.clip((prep.op - mu) / sd, -10, 10).astype(np.float32)
-    store = dict(
+    hist = {}
+    for days in HISTORY_DAYS:
+        r = cold_rows(prep, days)
+        m_, s_ = prep.op[r].mean(axis=0), prep.op[r].std(axis=0) + 1e-8
+        hist[f"F_d{days}"] = area_matrix(standardise(raw, r), subs, areas)
+        hist[f"U_d{days}"] = np.clip((prep.op - m_) / s_, -10, 10).astype(np.float32)
+        hist[f"rows_d{days}"] = r
+    store = dict(**hist,
         F_full=area_matrix(prep.X, subs, areas), F_cold=area_matrix(standardise(raw, cold), subs,
                                                                      areas),
         U_full=U_full, U_cold=U_cold, fit=prep.fit_idx, val=prep.val_idx, cal_a=prep.cal_a,
@@ -222,10 +243,19 @@ def evaluate(meta, d, var_scores, thresholds, err_ch, ref_rows, areas):
     return rows, att
 
 
-def own_calibration(meta, d, score, U):
-    g = condition_model(U[d["cal_a"]], score[d["cal_a"]])
+def own_calibration(meta, d, score, U, cal_a=None, cal_b=None):
+    cal_a = d["cal_a"] if cal_a is None else cal_a
+    cal_b = d["cal_b"] if cal_b is None else cal_b
+    g = condition_model(U[cal_a], score[cal_a])
     vs = variants_with(score, U, g)
-    return vs, {v: float(np.quantile(s[d["cal_b"]], L.THRESHOLD_Q)) for v, s in vs.items()}
+    return vs, {v: float(np.quantile(s[cal_b], L.THRESHOLD_Q)) for v, s in vs.items()}
+
+
+def short_calibration(d, days, score):
+    """Target calibration from the first `days` days only: C_a first half, C_b second half."""
+    r = d[f"rows_d{days}"]
+    h = len(r) // 2
+    return own_calibration(None, d, score, d[f"U_d{days}"], r[:h], r[h:])
 
 
 def source_calibration(errfn, members, areas, n_area):
@@ -263,7 +293,7 @@ def run_models(sets, areas, a):
                                  event_id=meta["event_id"], seed=seed, **att))
 
     t0 = time.time()
-    for seed in SEEDS[:a.seeds]:
+    for seed in (a.seed_list if a.seed_list else SEEDS[:a.seeds]):
         # own (in-domain reference)
         for meta, d in sets:
             X = design(meta, d, areas, "full")
@@ -273,6 +303,21 @@ def run_models(sets, areas, a):
             record("own", (meta["farm"],), meta, seed,
                    *evaluate(meta, d, vs, thr, err, d["val"], areas))
         print(f"seed {seed}: own models done ({time.time() - t0:.0f}s)", flush=True)
+        # own turbine with only a short history (the small-data reference)
+        for days in a.history_days:
+            for meta, d in sets:
+                fit, val, ca, cb = short_split(d[f"rows_d{days}"])
+                if min(len(fit), len(val), len(ca), len(cb)) < 20:
+                    continue
+                X = design(meta, d, areas, f"d{days}")
+                errfn = train(X[fit], X[val], seed, a.epochs)
+                err = errfn(X)
+                vs, thr = own_calibration(meta, d, err[:, :n_area].mean(axis=1),
+                                          d[f"U_d{days}"], ca, cb)
+                record(f"own_d{days}", (meta["farm"],), meta, seed,
+                       *evaluate(meta, d, vs, thr, err, cb, areas))
+            print(f"seed {seed}: own {days}-day models done ({time.time() - t0:.0f}s)",
+                  flush=True)
         # same farm, target turbine left out
         if not a.skip_same_farm:
             for f in farms:
@@ -288,6 +333,11 @@ def run_models(sets, areas, a):
                                                   d["U_full"])
                         record("fleet_same", (f,), meta, seed,
                                *evaluate(meta, d, vs, thr, err, d["val"], areas))
+                        for days in a.history_days:
+                            err = errfn(design(meta, d, areas, f"d{days}"))
+                            vs, thr = short_calibration(d, days, err[:, :n_area].mean(axis=1))
+                            record(f"fleet_same_d{days}", (f,), meta, seed,
+                                   *evaluate(meta, d, vs, thr, err, d[f"rows_d{days}"], areas))
             print(f"seed {seed}: same-farm fleet models done ({time.time() - t0:.0f}s)",
                   flush=True)
         # cross-farm
@@ -308,6 +358,11 @@ def run_models(sets, areas, a):
                     vs = variants_with(err[:, :n_area].mean(axis=1), d["U_cold"], g)
                     record("transfer_cold", src, meta, seed,
                            *evaluate(meta, d, vs, thr_src, err, d["cold"], areas))
+                    for days in a.history_days:
+                        err = errfn(design(meta, d, areas, f"d{days}"))
+                        vs, thr = short_calibration(d, days, err[:, :n_area].mean(axis=1))
+                        record(f"transfer_d{days}", src, meta, seed,
+                               *evaluate(meta, d, vs, thr, err, d[f"rows_d{days}"], areas))
             print(f"seed {seed}: source {'+'.join(src)} done ({time.time() - t0:.0f}s)",
                   flush=True)
     return pd.DataFrame(ev_rows), pd.DataFrame(att_rows)
@@ -337,6 +392,18 @@ def attribution_table(att):
                    .rename("n_events").reset_index()))
 
 
+def write_tables(tables, ev, att):
+    ev.to_csv(os.path.join(tables, "transfer_events.csv"), index=False)
+    att.to_csv(os.path.join(tables, "transfer_attribution_rows.csv"), index=False)
+    care = care_table(ev)
+    care.to_csv(os.path.join(tables, "transfer_care.csv"), index=False)
+    attribution_table(att).to_csv(os.path.join(tables, "transfer_attribution.csv"), index=False)
+    show = care[care.variant == "cn_smooth"][["setting", "source", "target", "care",
+                                              "detected", "n_anomaly", "false_alarms",
+                                              "n_normal"]]
+    print("\n== transfer, cond. norm. + smoothing ==\n" + show.round(3).to_string(index=False))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data-dir", default="data")
@@ -347,10 +414,24 @@ def main():
     ap.add_argument("--epochs", type=int, default=40)
     ap.add_argument("--seeds", type=int, default=len(SEEDS))
     ap.add_argument("--skip-same-farm", action="store_true")
+    ap.add_argument("--seed-list", type=int, nargs="*",
+                    help="run only these seeds (split the run over accounts; merge with --merge)")
+    ap.add_argument("--merge", nargs="*",
+                    help="only merge the tables/ of earlier runs given as folders, then exit")
+    ap.add_argument("--history-days", type=int, nargs="*", default=list(HISTORY_DAYS),
+                    help="short target histories to test (empty: none)")
     a = ap.parse_args()
     t0, failed = time.time(), []
     tables = os.path.join(a.out, "tables")
     os.makedirs(tables, exist_ok=True)
+    if a.merge:
+        write_tables(tables,
+                     pd.concat([pd.read_csv(os.path.join(m, "tables", "transfer_events.csv"))
+                                for m in a.merge]),
+                     pd.concat([pd.read_csv(os.path.join(m, "tables",
+                                                         "transfer_attribution_rows.csv"))
+                                for m in a.merge]))
+        return
     try:
         build_features(a)
         sets = load_features_dir(a.out)
@@ -361,15 +442,7 @@ def main():
                       for m, _ in sets]).to_csv(os.path.join(tables, "transfer_areas.csv"),
                                                index=False)
         ev, att = run_models(sets, areas, a)
-        ev.to_csv(os.path.join(tables, "transfer_events.csv"), index=False)
-        care = care_table(ev)
-        care.to_csv(os.path.join(tables, "transfer_care.csv"), index=False)
-        attribution_table(att).to_csv(os.path.join(tables, "transfer_attribution.csv"),
-                                      index=False)
-        show = care[care.variant == "cn_smooth"][["setting", "source", "target", "care",
-                                                  "detected", "n_anomaly", "false_alarms",
-                                                  "n_normal"]]
-        print("\n== transfer, cond. norm. + smoothing ==\n" + show.round(3).to_string(index=False))
+        write_tables(tables, ev, att)
     except Exception:
         import traceback
         traceback.print_exc()

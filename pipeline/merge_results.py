@@ -19,7 +19,7 @@ BASE_LABEL = {"ae": "Autoencoder", "ae_nofilter": "AE, no training filter",
               "nbm": "Condition model (NBM)", "nsa": "Negative selection",
               "thermal": "Thermal model", "ae_temp": "AE (temperatures)",
               "ae_hist25": "AE, latest 25 % of history", "ae_hist50": "AE, latest 50 % of history",
-              "mahal": "Mahalanobis (Ledoit-Wolf)", "transformer": "Transformer AE"}
+              "mahal": "Mahalanobis (Ledoit-Wolf)", "mahal_avg": "Mahalanobis (averages only)", "transformer": "Transformer AE"}
 VAR_LABEL = {"raw": "raw", "smooth": "+ smoothing", "cn": "+ condition norm.",
              "cn_smooth": "+ cond. norm. + smoothing", "raw_ewma": "+ EWMA",
              "raw_cusum": "+ CUSUM", "cn_ewma": "+ cond. norm. + EWMA",
