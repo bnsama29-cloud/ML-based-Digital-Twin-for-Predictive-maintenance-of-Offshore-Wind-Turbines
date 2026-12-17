@@ -1,0 +1,26 @@
+\begin{tabular}{llccccc}
+\toprule
+Detector & Post-processing & CARE & Cov. & Acc. & Rel. & Earl.\\
+\midrule
+Mahalanobis (averages only) & + condition norm. & 0.577 & 0.26 & 0.93 & 0.54 & 0.22\\
+Mahalanobis (averages only) & + cond. norm. + smoothing & 0.579 & 0.25 & 0.94 & 0.55 & 0.22\\
+Mahalanobis (averages only) & raw & 0.591 & 0.27 & 0.92 & 0.58 & 0.26\\
+Mahalanobis (averages only) & + smoothing & 0.575 & 0.24 & 0.92 & 0.56 & 0.23\\
+ae_avg & + condition norm. & 0.577$\pm$0.006 & 0.24 & 0.94 & 0.54 & 0.22\\
+iforest_avg & + condition norm. & 0.473$\pm$0.006 & 0.10 & 0.99 & 0.19 & 0.09\\
+pca_avg & + condition norm. & 0.557 & 0.24 & 0.93 & 0.46 & 0.22\\
+three_sigma_avg & + condition norm. & 0.479 & 0.13 & 0.98 & 0.24 & 0.07\\
+ae_avg & + cond. norm. + smoothing & 0.593$\pm$0.004 & 0.27 & 0.95 & 0.58 & 0.22\\
+iforest_avg & + cond. norm. + smoothing & 0.514$\pm$0.001 & 0.13 & 0.98 & 0.37 & 0.10\\
+pca_avg & + cond. norm. + smoothing & 0.578 & 0.26 & 0.93 & 0.54 & 0.22\\
+three_sigma_avg & + cond. norm. + smoothing & 0.536 & 0.20 & 0.97 & 0.43 & 0.12\\
+ae_avg & raw & 0.592$\pm$0.013 & 0.26 & 0.94 & 0.57 & 0.26\\
+iforest_avg & raw & 0.464$\pm$0.001 & 0.10 & 0.98 & 0.14 & 0.12\\
+pca_avg & raw & 0.552 & 0.24 & 0.92 & 0.44 & 0.25\\
+three_sigma_avg & raw & 0.488 & 0.09 & 0.98 & 0.26 & 0.13\\
+ae_avg & + smoothing & 0.591$\pm$0.012 & 0.26 & 0.95 & 0.56 & 0.23\\
+iforest_avg & + smoothing & 0.489$\pm$0.007 & 0.11 & 0.98 & 0.25 & 0.12\\
+pca_avg & + smoothing & 0.568 & 0.23 & 0.94 & 0.50 & 0.22\\
+three_sigma_avg & + smoothing & 0.488 & 0.12 & 0.99 & 0.22 & 0.13\\
+\bottomrule
+\end{tabular}

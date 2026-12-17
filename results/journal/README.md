@@ -1,4 +1,4 @@
-# Journal results (runs J1-J6, split protocol "journal")
+# Journal results (runs J1-J7, split protocol "journal")
 
 All seven Kaggle runs finished with no failed step (`RUN_INFO_*.txt`); 95 / 95 datasets in
 J1-J4, 37 + 58 in J5a + J5b, all 95 in J6. Built with
@@ -49,3 +49,30 @@ label-free situation), **0.639** oracle. Their paper reports 0.66.
   source calibration fails (alarms on nearly every normal period), except both offshore farms ->
   onshore A (0.59). Same-farm fleet results exist for farm A only (event_info of farms B and C
   has no turbine id; fixed in run_transfer.py after this run).
+
+## Round 2 (branch `journal-v2`)
+
+All four round 2 Kaggle runs finished with no failed step (`RUN_INFO_j6b_s*.txt`, `RUN_INFO_j7.txt`).
+
+- **Regime-aware thresholds** (regime_alarms/, offline from the stored J1-J4 scores): one 99th
+  percentile per operating regime on C_b. With condition normalisation and smoothing:
+  AE 0.586 -> 0.604 (+0.018, CI 0.000 to 0.041), CAE 0.593 -> 0.605, Mahalanobis 0.589 -> 0.611
+  (+0.022, CI 0.002 to 0.054), PCA 0.604 -> 0.614, LSTM AE 0.567 -> 0.580. A low-load gate costs
+  0.05-0.08 for every detector (significant). The rule was designed after the regime analysis.
+- **Detectability ceiling** (regime_alarms/detectability.csv): any of our 96 detector/rule
+  combinations alarms 32 / 45 faults, the authors' detector with own-farm settings 29 / 45, either
+  35 / 45; 26 by both, 6 by ours only, 3 by EFD only, 10 by none (pitch/hub 3, hydraulics 3,
+  gearbox 2, electrical 1, unspecified 1).
+- **Short target history** (transfer_v2/, J6b seeds 0-2 merged; pooled over 95 datasets with
+  `pipeline/history_summary.py` -> transfer_v2/tables/history_pooled.csv; plant-area features,
+  AE cond. norm. + smoothing): own turbine 7 / 14 / 30 / 60 days / full year: CARE 0.497 / 0.554 /
+  0.539 / 0.571 / 0.557, normal periods alarmed 43.7 / 37.7 / 24.0 / 15.0 / 5.7 of 50. Same-farm
+  fleet (now for all three farms): 0.509 / 0.507 / 0.537 / 0.564 / 0.551. Other farms with N days
+  of target calibration: 0.523 / 0.514 / 0.502 / 0.531, full calibration 0.497; cold start 0.392.
+  Two months of the turbine's own data match a full year; fleet or cross-farm models do not
+  replace it, and below a month false alarms dominate.
+- **Average values only** (j7/): AE 0.592 raw, 0.593 with cond. norm. + smoothing (all features:
+  0.587 / 0.586); farm B rises from 0.588 to 0.644 (cn_smooth), farm A falls from 0.595 to 0.566.
+  Mahalanobis 0.591 raw, PCA 0.578 (cn_smooth; all features 0.604). Attribution with averages
+  only: top-1 0.29-0.32 (all features 0.32-0.35). The J7 row-score zip was not uploaded, so
+  regime-aware thresholds were not applied to J7.
