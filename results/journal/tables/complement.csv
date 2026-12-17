@@ -1,0 +1,7 @@
+rule,variant,care,coverage,accuracy,reliability,earliness,detected,n_anomaly,false_alarms,n_normal
+ae_s0,cn_smooth,0.5881941711201474,0.2536343062910804,0.9600611225437011,0.5426356589147286,0.22457864530752555,14,45.0,7.0,50.0
+thermal,cn_smooth,0.5549127627665247,0.19380121117808163,0.9804017406722351,0.47619047619047616,0.14376864511959528,10,45.0,5.0,50.0
+ae_s0 or thermal,cn_smooth,0.5984013168892063,0.3052460335422411,0.9441196051672525,0.5414012738853503,0.25712006668393533,17,45.0,11.0,50.0
+faults detected only by ae_s0,cn_smooth,,,,,,7,,,
+faults detected only by thermal,cn_smooth,,,,,,3,,,
+faults detected by both,cn_smooth,,,,,,7,,,

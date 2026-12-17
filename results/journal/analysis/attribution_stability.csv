@@ -1,0 +1,2 @@
+events,same_top1_share,mean_top3_jaccard,top1_hit_all_seeds,top1_hit_any_seed
+40,0.8,0.7583333333333332,0.3,0.375

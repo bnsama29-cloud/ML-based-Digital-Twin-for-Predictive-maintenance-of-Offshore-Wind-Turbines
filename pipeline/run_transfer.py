@@ -75,6 +75,16 @@ def standardise(raw: pd.DataFrame, rows: np.ndarray) -> np.ndarray:
     return ((filled - mu) / sd.clip(lower=1e-3)).clip(-10, 10).to_numpy(np.float32)
 
 
+def turbine_of(ev, df):
+    """Turbine id: event_info's 'asset' where the farm lists it (farm A), otherwise the
+    dataset's own asset_id column (farms B and C have no 'asset' in event_info)."""
+    if "asset" in ev.index and pd.notna(ev["asset"]):
+        return int(ev["asset"])
+    if "asset_id" in df.columns and df["asset_id"].notna().any():
+        return int(pd.to_numeric(df["asset_id"], errors="coerce").dropna().iloc[0])
+    return None
+
+
 def features_of(eid, farm, ev, feats, data_dir):
     df = L.load_dataset(eid, data_dir, farm)
     prep = L.prepare(df, feats, farm=farm, train_filter=True, avg_only=True)
@@ -96,7 +106,7 @@ def features_of(eid, farm, ev, feats, data_dir):
         in_window=(ids >= ev["event_start_id"]) & (ids <= ev["event_end_id"]))
     meta = dict(event_id=int(eid), farm=farm, label=ev["event_label"], areas=areas,
                 channels={a: int((subs == a).sum()) for a in areas}, split=prep.split,
-                asset=int(ev["asset"]) if "asset" in ev.index and pd.notna(ev["asset"]) else None)
+                asset=turbine_of(ev, df))
     return store, meta
 
 
