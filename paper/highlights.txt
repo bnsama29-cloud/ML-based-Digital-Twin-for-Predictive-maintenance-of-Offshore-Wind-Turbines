@@ -1,7 +1,5 @@
-Highlights
-
-- Seven label-free detectors tested on all 95 CARE-to-Compare wind turbine datasets
-- Leakage-safe protocol: time-ordered splits, settings fixed before any test result
-- Regime-aware thresholds lift every detector; PCA reaches a CARE score of 0.614
-- Matches the benchmark authors' label-tuned detector with a third of false alarms
-- Two months of own SCADA history suffice; ten faults evade every detector
+Seven label-free SCADA detectors tested on all 95 CARE-to-Compare datasets
+Post-processing and thresholds validated leave-one-farm-out, no test labels
+PCA, Mahalanobis and autoencoder reach CARE 0.60-0.62 on held-out farms
+Label-free and label-tuned detectors share one detection-false-alarm curve
+Two months of own history suffice; ten of 45 faults evade every detector
